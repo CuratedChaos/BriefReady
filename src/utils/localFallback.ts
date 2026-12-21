@@ -399,22 +399,7 @@ function extractMinimumDurations(sentences: TextSpan[]): ParsedDurationHit[] {
   return results;
 }
 
-function parseBudget(source: string): { quote: string; approxInr: number } | null {
-  const match = source.match(
-    /((?:(?:max(?:imum)?\s+)?budget\s+(?:is|of|cap(?:\s+is)?)\s*)?(?:₹|rs\.?|inr|\$|usd|€|eur|£|gbp)\s?\d[\d,]*(?:\.\d+)?(?:\s*[kK])?)/i
-  );
-  if (!match) return null;
-  const raw = match[1].trim();
-  const numPart = raw.match(/(\d[\d,]*(?:\.\d+)?)\s*([kK])?/);
-  if (!numPart) return null;
-  let value = Number(numPart[1].replace(/,/g, ''));
-  if (numPart[2]) value *= 1000;
-  let approxInr = value;
-  if (/\$|usd/i.test(raw)) approxInr = value * 84;
-  else if (/€|eur/i.test(raw)) approxInr = value * 91;
-  else if (/£|gbp/i.test(raw)) approxInr = value * 106;
-  return { quote: raw, approxInr };
-}
+function parseBudget(source: string): { quote: string; approxInr: number; hasCurrency: boolean; isApprox: boolean } | null { const currRe = /\u20B9|\brs\.?(?=\s|\d)|\binr\b|\brupees?\b|\$|\busd\b|\bdollars?\b|\u20AC|\beur\b|\beuros?\b|\u00A3|\bgbp\b|\bpounds?\b/i; const withCurr = source.match(/((?:(?:max(?:imum)?\s+)?(?:budget|spend(?:ing)?|cost|price|funding|cap)(?:\s*[:=\-]\s*|\s+(?:(?:is|are|was|will\s+be|should\s+be|of|cap(?:\s+is)?)\s+)?(?:(?:around|about|roughly|approx\.?|approximately|under|below|within|between|up\s+to|upto|at\s+most|max(?:imum)?)\s+)?))?(?:\u20B9|\brs\.?(?=\s|\d)|\binr\b|\$|\busd\b|\u20AC|\beur\b|\u00A3|\bgbp\b)\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:k|lakh|lakhs|cr|crore))?(?:\s*(?:to|-|\u2013|\u2014|and)\s*(?:\u20B9|\brs\.?(?=\s|\d)|\binr\b|\$|\busd\b|\u20AC|\beur\b|\u00A3|\bgbp\b)?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:k|lakh|lakhs|cr|crore))?)?(?:\s*(?:max|maximum|only|total)\b)?)/i); const withKw = source.match(/((?:max(?:imum)?\s+)?(?:budget|spend(?:ing)?|cost|price|funding|pay(?:ing)?|cap)(?:\s*[:=\-]\s*|\s+(?:(?:is|are|was|will\s+be|should\s+be|of|cap(?:\s+is)?)\s+)?(?:(?:around|about|roughly|approx\.?|approximately|under|below|within|between|up\s+to|upto|at\s+most|max(?:imum)?)\s+)?)\d[\d,]*(?:\.\d+)?(?:\s*(?:k|lakh|lakhs|cr|crore))?(?:\s*(?:to|-|\u2013|\u2014|and)\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:k|lakh|lakhs|cr|crore))?)?(?!\s*(?:products?|items?|pages?|days?|weeks?|months?|hours?|users?|screens?|sections?)\b)(?:\s+(?:rupees?|inr|rs\.?|usd|dollars?|eur|euros?|gbp|pounds?)\b)?(?:\s*(?:max|maximum|only|total)\b)?)/i); const match = withCurr ?? withKw; if (!match) return null; const raw = match[1].trim(); const nums = Array.from(raw.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(k|lakh|lakhs|cr|crore)?/gi)); const last = nums[nums.length - 1]; let value = last ? parseFloat(last[1].replace(/,/g, '')) : 0; const unit = last?.[2]?.toLowerCase() ?? ''; if (unit === 'k') value *= 1000; else if (unit === 'lakh' || unit === 'lakhs') value *= 100000; else if (unit === 'cr' || unit === 'crore') value *= 10000000; const hasCurrency = currRe.test(raw); const isApprox = /\b(?:around|about|roughly|approx\.?|approximately|maybe|estimated?)\b/i.test(raw); let approxInr = 0; if (hasCurrency) { approxInr = value; if (/\$|\busd\b|\bdollars?\b/i.test(raw)) approxInr = value * 84; else if (/\u20AC|\beur\b|\beuros?\b/i.test(raw)) approxInr = value * 91; else if (/\u00A3|\bgbp\b|\bpounds?\b/i.test(raw)) approxInr = value * 106; } return { quote: raw, approxInr, hasCurrency, isApprox }; }
 
 function makeItem(
   sourceText: string,
@@ -762,21 +747,7 @@ export function runLocalFallback(
 
   // 7. Budget
   const budgetInfo = parseBudget(sourceText);
-  if (budgetInfo) {
-    items.push(
-      makeItem(
-        sourceText,
-        `item-${itemIdx++}`,
-        'Budget',
-        `Budget cap: ${budgetInfo.quote}`,
-        'Confirmed',
-        'High',
-        budgetInfo.quote,
-        'Explicit spending limit found in the request.',
-        usedSpans
-      )
-    );
-  } else {
+  if (budgetInfo && budgetInfo.hasCurrency && !budgetInfo.isApprox) { items.push(makeItem(sourceText, `item-${itemIdx++}`, 'Budget', `Budget cap: ${budgetInfo.quote}`, 'Confirmed', 'High', budgetInfo.quote, 'Explicit spending limit found in the request.', usedSpans)); } else if (budgetInfo) { items.push(makeItem(sourceText, `item-${itemIdx++}`, 'Budget', budgetInfo.hasCurrency ? `Budget estimate: ${budgetInfo.quote}` : `Budget stated (currency missing): ${budgetInfo.quote}`, 'Unclear', 'High', budgetInfo.quote, budgetInfo.hasCurrency ? 'Budget is phrased as an estimate; confirm whether the upper figure is a hard cap.' : 'Budget range or figure is stated without a currency (e.g., INR/Rs, USD/$).', usedSpans)); } else {
     items.push(
       makeItem(
         sourceText,
@@ -1106,7 +1077,7 @@ export function runLocalFallback(
       text: 'Do you have a target budget range in mind for this build?',
       selected: false,
     });
-  }
+  } else if (items.some((i) => i.category === 'Budget' && i.status === 'Unclear')) { questions.push({ id: `q-${questions.length + 1}`, priority: 'Clarifier', linkedId: items.find((i) => i.category === 'Budget')?.id ?? null, text: 'Which currency applies to your stated budget (e.g., INR, USD, EUR), and is the upper amount a hard cap?', selected: false }); }
 
   if (items.some((i) => i.category === 'DefinitionOfDone' && i.status === 'Missing')) {
     questions.push({
