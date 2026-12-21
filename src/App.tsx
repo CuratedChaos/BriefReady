@@ -1,0 +1,534 @@
+import { useEffect, useMemo, useState } from 'react';
+import { ConfirmDialog } from './components/ConfirmDialog';
+import { Header } from './components/Header';
+import { ReviewPanel } from './components/ReviewPanel';
+import { SourcePanel } from './components/SourcePanel';
+import type {
+  ActiveTab,
+  AnalysisMode,
+  BriefDocument,
+  BriefItem,
+  ChecklistItem,
+  ClientQuestion,
+  EditableBriefField,
+  HighlightRange,
+  ItemCategory,
+  QuestionPriority,
+  RawLLMPayload,
+} from './types/brief';
+import { runLocalFallback } from './utils/localFallback';
+import {
+  computeSourceHash,
+  validateAndResolveConflicts,
+  validateAndResolveItems,
+} from './utils/offsetResolver';
+import {
+  clearBriefDocument,
+  loadBriefDocument,
+  saveBriefDocument,
+} from './utils/storage';
+
+function buildDocumentFromLLM(
+  sourceText: string,
+  payload: RawLLMPayload
+): BriefDocument {
+  const items: BriefItem[] = validateAndResolveItems(
+    sourceText,
+    Array.isArray(payload.items) ? payload.items : []
+  );
+  const { conflicts, conflictQuestions } = validateAndResolveConflicts(
+    sourceText,
+    Array.isArray(payload.conflicts) ? payload.conflicts : []
+  );
+
+  const mappedConflictQuestions: ClientQuestion[] = conflictQuestions.map(
+    (cq, idx): ClientQuestion => ({
+      id: conflicts[idx]?.questionId ?? `q-conflict-${idx + 1}`,
+      priority: 'Conflict',
+      linkedId: cq.linkedId,
+      text: cq.text,
+      selected: true,
+    })
+  );
+
+  const rawQuestions = Array.isArray(payload.questions) ? payload.questions : [];
+  const llmQuestions: ClientQuestion[] = rawQuestions
+    .filter((q) => q && typeof q.text === 'string' && q.text.trim())
+    .map((q, idx): ClientQuestion => {
+      const priority: QuestionPriority =
+        q.priority === 'Conflict' || q.priority === 'Blocker'
+          ? q.priority
+          : 'Clarifier';
+      return {
+        id: `q-llm-${idx + 1}`,
+        priority,
+        linkedId: null,
+        text: q.text.trim(),
+        selected: priority !== 'Clarifier',
+      };
+    });
+
+  const questions: ClientQuestion[] = [
+    ...mappedConflictQuestions,
+    ...llmQuestions,
+  ];
+
+  const confirmedBy = (cat: ItemCategory) =>
+    items
+      .filter((i) => i.category === cat && i.status === 'Confirmed' && i.quote)
+      .map((i) => i.quote as string);
+
+  const obj = confirmedBy('Deliverable');
+  const feats = confirmedBy('Feature');
+  const time = confirmedBy('Timeline');
+  const content = confirmedBy('Content');
+  const budget = confirmedBy('Budget');
+  const dod = confirmedBy('DefinitionOfDone');
+
+  const briefFields: EditableBriefField[] = [
+    {
+      id: 'field-objective',
+      label: 'Objective & Deliverable',
+      value: obj.length > 0 ? obj.join('; ') : 'To be confirmed',
+      isResolved: obj.length > 0 && conflicts.length === 0,
+      provenance: 'source',
+      scopeNote: null,
+    },
+    {
+      id: 'field-features',
+      label: 'Features & Scope',
+      value: feats.length > 0 ? feats.join(', ') : 'To be confirmed',
+      isResolved: feats.length > 0,
+      provenance: 'source',
+      scopeNote: null,
+    },
+    {
+      id: 'field-timeline',
+      label: 'Target Deadline',
+      value: time.length > 0 ? time.join('; ') : 'To be confirmed',
+      isResolved: time.length > 0,
+      provenance: 'source',
+      scopeNote: null,
+    },
+    {
+      id: 'field-content',
+      label: 'Content & Assets',
+      value: content.length > 0 ? content.join('; ') : 'To be confirmed',
+      isResolved: content.length > 0,
+      provenance: 'source',
+      scopeNote: null,
+    },
+    {
+      id: 'field-budget',
+      label: 'Budget / Constraints',
+      value: budget.length > 0 ? budget.join('; ') : 'To be confirmed',
+      isResolved: budget.length > 0,
+      provenance: 'source',
+      scopeNote: null,
+    },
+    {
+      id: 'field-dod',
+      label: 'Definition of Done',
+      value: dod.length > 0 ? dod.join('; ') : 'To be confirmed',
+      isResolved: dod.length > 0,
+      provenance: 'source',
+      scopeNote: null,
+    },
+  ];
+
+  const checklist: ChecklistItem[] = [
+    ...conflicts.map(
+      (c): ChecklistItem => ({
+        id: `chk-${c.id}`,
+        text: `Resolve conflict: ${c.summary}`,
+        completed: false,
+        isResolved: false,
+        provenance: 'source',
+        linkedItemId: c.id,
+        scopeNote: null,
+      })
+    ),
+    ...items
+      .filter(
+        (i) =>
+          i.status === 'Confirmed' &&
+          (i.category === 'Deliverable' || i.category === 'Feature')
+      )
+      .map(
+        (i, idx): ChecklistItem => ({
+          id: `chk-item-${idx + 1}`,
+          text: i.quote ?? i.label,
+          completed: false,
+          isResolved: true,
+          provenance: 'source',
+          linkedItemId: i.id,
+          scopeNote: null,
+        })
+      ),
+  ];
+
+  if (checklist.length === 0) {
+    checklist.push({
+      id: 'chk-fallback',
+      text: 'Confirm deliverables and acceptance criteria',
+      completed: false,
+      isResolved: false,
+      provenance: 'ai_suggestion',
+      linkedItemId: null,
+      scopeNote: null,
+    });
+  }
+
+  return {
+    meta: {
+      sourceText,
+      sourceHash: computeSourceHash(sourceText),
+      mode: 'ai_semantic',
+      analyzedAt: new Date().toISOString(),
+      fallbackReason: null,
+    },
+    items,
+    conflicts,
+    questions,
+    briefFields,
+    checklist,
+  };
+}
+
+export default function App() {
+  const initialLoad = useMemo(() => loadBriefDocument(), []);
+  const [storageError, setStorageError] = useState<string | null>(
+    initialLoad.error
+  );
+  const [doc, setDoc] = useState<BriefDocument | null>(initialLoad.data);
+  const [isEditingSource, setIsEditingSource] = useState(
+    initialLoad.data === null
+  );
+  const [draftInput, setDraftInput] = useState(
+    initialLoad.data?.meta.sourceText ?? ''
+  );
+  const [preferredMode, setPreferredMode] =
+    useState<AnalysisMode>('ai_semantic');
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [inputError, setInputError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<ActiveTab>('audit');
+  const [activeHighlight, setActiveHighlight] = useState<{
+    startOffset: number;
+    endOffset: number;
+  } | null>(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showEditConfirm, setShowEditConfirm] = useState(false);
+
+  useEffect(() => {
+    const { ok, error } = saveBriefDocument(doc);
+    if (!ok && error) setStorageError(error);
+  }, [doc]);
+
+  const runAnalysis = async (rawText: string, modeToUse: AnalysisMode) => {
+    const trimmed = rawText.trim();
+    if (trimmed.length < 15) {
+      setInputError(
+        'Please paste at least 15 characters describing the project request.'
+      );
+      return;
+    }
+    if (trimmed.length > 8000) {
+      setInputError(
+        'Request exceeds 8,000 characters. Please paste the core request summary.'
+      );
+      return;
+    }
+
+    setInputError(null);
+    setActiveHighlight(null);
+    setIsAnalyzing(true);
+
+    if (modeToUse === 'local_fallback') {
+      const result = runLocalFallback(trimmed, null);
+      setDoc(result);
+      setIsEditingSource(false);
+      setActiveTab('audit');
+      setIsAnalyzing(false);
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rawText: trimmed }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        data?: RawLLMPayload;
+        reason?: string;
+      };
+
+      if (!res.ok || !json.ok || !json.data) {
+        const fallbackDoc = runLocalFallback(
+          trimmed,
+          json.reason ?? 'AI endpoint unavailable.'
+        );
+        setDoc(fallbackDoc);
+      } else {
+        setDoc(buildDocumentFromLLM(trimmed, json.data));
+      }
+    } catch {
+      const fallbackDoc = runLocalFallback(
+        trimmed,
+        'AI proxy (/api/analyze) could not be reached.'
+      );
+      setDoc(fallbackDoc);
+    } finally {
+      setIsEditingSource(false);
+      setActiveTab('audit');
+      setIsAnalyzing(false);
+    }
+  };
+
+  const highlightRanges = useMemo<HighlightRange[]>(() => {
+    if (!doc) return [];
+    const ranges: HighlightRange[] = [];
+
+    for (const item of doc.items) {
+      if (
+        (item.status === 'Confirmed' || item.status === 'Unclear') &&
+        item.startOffset !== null &&
+        item.endOffset !== null
+      ) {
+        ranges.push({
+          id: item.id,
+          startOffset: item.startOffset,
+          endOffset: item.endOffset,
+          kind: item.status,
+        });
+      }
+    }
+    for (const conflict of doc.conflicts) {
+      for (const stmt of conflict.statements) {
+        if (stmt.startOffset !== null && stmt.endOffset !== null) {
+          ranges.push({
+            id: conflict.id,
+            startOffset: stmt.startOffset,
+            endOffset: stmt.endOffset,
+            kind: 'Conflict',
+          });
+        }
+      }
+    }
+    return ranges;
+  }, [doc]);
+
+  const handleHighlight = (
+    startOffset: number | null,
+    endOffset: number | null
+  ) => {
+    if (!doc) return;
+    if (
+      startOffset === null ||
+      endOffset === null ||
+      startOffset < 0 ||
+      endOffset <= startOffset ||
+      endOffset > doc.meta.sourceText.length
+    ) {
+      return;
+    }
+    setActiveHighlight({ startOffset, endOffset });
+  };
+
+  const handleUpdateField = (id: string, value: string) => {
+    setDoc((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        briefFields: prev.briefFields.map((f) => {
+          if (f.id !== id) return f;
+          const trimmed = value.trim();
+          const isResolved =
+            trimmed.length > 0 && trimmed.toLowerCase() !== 'to be confirmed';
+          return {
+            ...f,
+            value,
+            isResolved,
+            provenance: isResolved ? 'user_provided' : 'source',
+          };
+        }),
+      };
+    });
+  };
+
+  const handleToggleChecklist = (id: string) => {
+    setDoc((prev) =>
+      prev
+        ? {
+            ...prev,
+            checklist: prev.checklist.map((c) =>
+              c.id === id ? { ...c, completed: !c.completed } : c
+            ),
+          }
+        : prev
+    );
+  };
+
+  const handleUpdateChecklistText = (id: string, text: string) => {
+    setDoc((prev) =>
+      prev
+        ? {
+            ...prev,
+            checklist: prev.checklist.map((c) =>
+              c.id === id ? { ...c, text, provenance: 'user_provided' } : c
+            ),
+          }
+        : prev
+    );
+  };
+
+  const handleAddChecklistItem = (text: string) => {
+    setDoc((prev) =>
+      prev
+        ? {
+            ...prev,
+            checklist: [
+              ...prev.checklist,
+              {
+                id: `chk-${Date.now()}`,
+                text,
+                completed: false,
+                isResolved: true,
+                provenance: 'scope_change',
+                linkedItemId: null,
+                scopeNote: 'Added manually — not in original request',
+              },
+            ],
+          }
+        : prev
+    );
+  };
+
+  const handleDeleteChecklistItem = (id: string) => {
+    setDoc((prev) =>
+      prev
+        ? {
+            ...prev,
+            checklist: prev.checklist.filter((c) => c.id !== id),
+          }
+        : prev
+    );
+  };
+
+  const handleToggleQuestion = (id: string) => {
+    setDoc((prev) =>
+      prev
+        ? {
+            ...prev,
+            questions: prev.questions.map((q) =>
+              q.id === id ? { ...q, selected: !q.selected } : q
+            ),
+          }
+        : prev
+    );
+  };
+
+  const handleUpdateQuestionText = (id: string, text: string) => {
+    setDoc((prev) =>
+      prev
+        ? {
+            ...prev,
+            questions: prev.questions.map((q) =>
+              q.id === id ? { ...q, text } : q
+            ),
+          }
+        : prev
+    );
+  };
+
+  const handleConfirmEditSource = () => {
+    if (doc) setDraftInput(doc.meta.sourceText);
+    setIsEditingSource(true);
+    setActiveHighlight(null);
+    setShowEditConfirm(false);
+  };
+
+  const handleConfirmDeleteAll = () => {
+    clearBriefDocument();
+    setDoc(null);
+    setDraftInput('');
+    setIsEditingSource(true);
+    setActiveHighlight(null);
+    setStorageError(null);
+    setInputError(null);
+    setShowDeleteConfirm(false);
+  };
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[#F6F8FB]">
+      <Header
+        mode={doc?.meta.mode ?? null}
+        hasData={doc !== null || draftInput.length > 0}
+        onRequestDeleteAll={() => setShowDeleteConfirm(true)}
+      />
+
+      {storageError && (
+        <div
+          role="alert"
+          className="mx-auto mt-3 w-full max-w-7xl px-4 sm:px-6"
+        >
+          <div className="rounded-lg border border-[#F0CE84] bg-[#FEF7E6] px-4 py-2 text-xs text-[#945C0A]">
+            {storageError}
+          </div>
+        </div>
+      )}
+
+      <main className="mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 gap-4 p-4 sm:p-6 lg:grid-cols-2">
+        <SourcePanel
+          draftInput={draftInput}
+          onDraftChange={setDraftInput}
+          preferredMode={preferredMode}
+          onPreferredModeChange={setPreferredMode}
+          isAnalyzing={isAnalyzing}
+          inputError={inputError}
+          onAnalyze={() => void runAnalysis(draftInput, preferredMode)}
+          lockedSourceText={isEditingSource || !doc ? null : doc.meta.sourceText}
+          ranges={highlightRanges}
+          activeHighlight={activeHighlight}
+          onEditSource={() => setShowEditConfirm(true)}
+        />
+        <ReviewPanel
+          doc={doc}
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          onRetryAI={() => {
+            if (doc) void runAnalysis(doc.meta.sourceText, 'ai_semantic');
+          }}
+          isAnalyzing={isAnalyzing}
+          onHighlight={handleHighlight}
+          onUpdateField={handleUpdateField}
+          onToggleChecklist={handleToggleChecklist}
+          onUpdateChecklistText={handleUpdateChecklistText}
+          onAddChecklistItem={handleAddChecklistItem}
+          onDeleteChecklistItem={handleDeleteChecklistItem}
+          onToggleQuestion={handleToggleQuestion}
+          onUpdateQuestionText={handleUpdateQuestionText}
+        />
+      </main>
+
+      <ConfirmDialog
+        open={showEditConfirm}
+        title="Edit source request?"
+        description="Re-analyzing the source text will replace the current Audit, Brief, and Checklist with a fresh analysis."
+        confirmLabel="Edit Source"
+        onConfirm={handleConfirmEditSource}
+        onCancel={() => setShowEditConfirm(false)}
+      />
+
+      <ConfirmDialog
+        open={showDeleteConfirm}
+        title="Delete all local data?"
+        description="This permanently removes your saved brief draft, edits, and checklist changes from browser storage and resets the workspace."
+        confirmLabel="Delete Local Data"
+        onConfirm={handleConfirmDeleteAll}
+        onCancel={() => setShowDeleteConfirm(false)}
+      />
+    </div>
+  );
+}
