@@ -41,10 +41,10 @@ export function AuditTab({ items, conflicts, onHighlight }: AuditTabProps) {
                 key={key}
                 type="button"
                 onClick={() => setFilter(key)}
-                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
                   active
-                    ? 'border-[#172B4D] bg-[#172B4D] text-white'
-                    : 'border-[#DAE0E9] bg-white text-[#344054] hover:bg-[#F6F8FB]'
+                    ? 'border-[#172B4D] bg-[#172B4D] text-white dark:border-cyan-400 dark:bg-cyan-500/20 dark:text-cyan-300'
+                    : 'border-slate-200 bg-white/80 text-slate-600 hover:bg-slate-50 dark:border-[#27384C] dark:bg-[#131F2C]/80 dark:text-slate-300 dark:hover:bg-[#1B2B3D]'
                 }`}
               >
                 {key} ({count})
@@ -59,13 +59,15 @@ export function AuditTab({ items, conflicts, onHighlight }: AuditTabProps) {
           {conflicts.map((conflict) => (
             <div
               key={conflict.id}
-              className="rounded-lg border border-[#ECB4BD] bg-[#FDF0F2] p-3.5"
+              className="rounded-xl border border-[#ECB4BD] bg-[#FDF0F2] p-3.5 dark:border-rose-500/40 dark:bg-rose-950/35"
             >
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#A52A3E]">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#A52A3E] dark:text-rose-300">
                 <ShieldAlert className="h-4 w-4" aria-hidden="true" />
                 Conflict &middot; {conflict.category}
               </div>
-              <p className="mt-1 text-sm text-[#172B4D]">{conflict.summary}</p>
+              <p className="mt-1 text-sm text-slate-900 dark:text-slate-100">
+                {conflict.summary}
+              </p>
               <div className="mt-2.5 flex flex-wrap gap-2">
                 {conflict.statements.map((stmt, idx) => {
                   const hasOffsets =
@@ -76,10 +78,10 @@ export function AuditTab({ items, conflicts, onHighlight }: AuditTabProps) {
                       type="button"
                       disabled={!hasOffsets}
                       onClick={() => onHighlight(stmt.startOffset, stmt.endOffset)}
-                      className={`rounded border px-2 py-1 text-xs ${
+                      className={`rounded-lg border px-2.5 py-1 text-xs transition ${
                         hasOffsets
-                          ? 'border-[#ECB4BD] bg-white text-[#A52A3E] hover:bg-[#FADEE3]'
-                          : 'cursor-default border-[#DAE0E9] bg-[#F1F5F9] text-[#667085]'
+                          ? 'border-[#ECB4BD] bg-white text-[#A52A3E] hover:bg-[#FADEE3] dark:border-rose-500/40 dark:bg-[#231018] dark:text-rose-200 dark:hover:bg-rose-900/50'
+                          : 'cursor-default border-slate-200 bg-slate-100 text-slate-500 dark:border-[#2B3E54] dark:bg-[#162231] dark:text-slate-400'
                       }`}
                     >
                       &ldquo;{stmt.quote ?? 'Unresolved statement'}&rdquo;
@@ -92,11 +94,12 @@ export function AuditTab({ items, conflicts, onHighlight }: AuditTabProps) {
         </div>
       )}
 
-      {filteredItems.length === 0 && (!showConflicts || conflicts.length === 0) && (
-        <p className="rounded-lg border border-[#E8ECF1] bg-[#F6F8FB] p-4 text-center text-xs text-[#667085]">
-          No items match this filter.
-        </p>
-      )}
+      {filteredItems.length === 0 &&
+        (!showConflicts || conflicts.length === 0) && (
+          <p className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 text-center text-xs text-slate-500 dark:border-[#243447] dark:bg-[#101B27]/80 dark:text-slate-400">
+            No items match this filter.
+          </p>
+        )}
 
       <div className="space-y-2.5">
         {filteredItems.map((item) => {
@@ -105,19 +108,19 @@ export function AuditTab({ items, conflicts, onHighlight }: AuditTabProps) {
           return (
             <article
               key={item.id}
-              className="rounded-lg border border-[#DAE0E9] bg-white p-3.5 transition-colors hover:border-[#3976A8]/50"
+              className="rounded-xl border border-slate-200/80 bg-white/90 p-3.5 transition hover:border-cyan-500/40 dark:border-[#243447] dark:bg-[#121D2A]/85 dark:hover:border-cyan-400/40"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status={item.status} />
-                  <span className="text-xs font-medium text-[#667085]">
+                  <span className="font-mono text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     {item.category}
                   </span>
                 </div>
                 <ConfidenceBadge level={item.confidence} />
               </div>
 
-              <h3 className="mt-2 text-sm font-semibold text-[#172B4D]">
+              <h3 className="mt-2 text-sm font-semibold text-slate-900 dark:text-white">
                 {item.label}
               </h3>
 
@@ -125,17 +128,19 @@ export function AuditTab({ items, conflicts, onHighlight }: AuditTabProps) {
                 <button
                   type="button"
                   onClick={() => onHighlight(item.startOffset, item.endOffset)}
-                  className="mt-2 block w-full rounded border border-[#DAE0E9] bg-[#F6F8FB] px-2.5 py-1.5 text-left text-xs text-[#172B4D] hover:border-[#3976A8] hover:bg-[#EBF3FA]"
+                  className="mt-2 block w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-left text-xs text-slate-800 transition hover:border-cyan-500/60 hover:bg-cyan-50 dark:border-[#2A3B50] dark:bg-[#0B131C] dark:text-slate-200 dark:hover:border-cyan-400/50 dark:hover:bg-cyan-950/40"
                 >
                   &ldquo;{item.quote}&rdquo;
                 </button>
               ) : (
-                <p className="mt-2 text-xs italic text-[#667085]">
+                <p className="mt-2 text-xs italic text-slate-400 dark:text-slate-500">
                   No direct quote in source
                 </p>
               )}
 
-              <p className="mt-2 text-xs text-[#344054]">{item.reason}</p>
+              <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                {item.reason}
+              </p>
             </article>
           );
         })}

@@ -1,7 +1,49 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
-  body {
-    @apply bg-[#F6F8FB] text-[#344054] antialiased;
+  html {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   }
+
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  body {
+    @apply bg-[#F1F5F9] text-[#1E293B] antialiased transition-colors duration-300;
+  }
+
+  html.dark body {
+    @apply bg-[#0B1219] text-[#E6EDF5];
+  }
+}
+
+@keyframes floatSlow {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 9s ease-in-out infinite;
+}
+
+@keyframes pulseCursor {
+  0%,
+  48% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0.25;
+  }
+}
+
+.animate-cursor {
+  animation: pulseCursor 1.4s ease-in-out infinite;
 }

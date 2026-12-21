@@ -54,20 +54,18 @@ export function ReviewPanel({
     return (
       <section
         aria-label="Brief Review Workspace"
-        className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#DAE0E9] bg-white p-8 text-center shadow-sm"
+        className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300/90 bg-white/75 p-10 text-center shadow-lg shadow-slate-900/5 backdrop-blur-md transition-colors duration-300 dark:border-[#2B3E54] dark:bg-[#0F1823]/72 dark:shadow-black/30"
       >
-        <ClipboardCheck
-          className="h-10 w-10 text-[#3976A8]/60"
-          aria-hidden="true"
-        />
-        <h2 className="mt-3 text-base font-semibold text-[#172B4D]">
-          Ready to review a project request
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-cyan-500/20 bg-cyan-50 text-cyan-700 dark:border-cyan-400/25 dark:bg-cyan-950/60 dark:text-cyan-400">
+          <ClipboardCheck className="h-6 w-6" aria-hidden="true" />
+        </div>
+        <h2 className="mt-4 text-base font-semibold text-slate-900 dark:text-white">
+          Ready to audit a project request
         </h2>
-        <p className="mt-1 max-w-sm text-xs leading-relaxed text-[#667085]">
-          Paste a raw email or chat message on the left—or click a sample
-          preset—then click <strong>Analyze Request</strong> to separate
-          confirmed requirements, unclear wording, missing decisions, and
-          prioritized client questions.
+        <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          Paste a client email or chat message on the left — or click a sample
+          preset — then hit <strong className="text-slate-800 dark:text-slate-200">Analyze Request</strong> to separate confirmed facts, vague
+          wording, conflicts, and client questions.
         </p>
       </section>
     );
@@ -76,12 +74,12 @@ export function ReviewPanel({
   return (
     <section
       aria-label="Brief Review Workspace"
-      className="flex flex-col rounded-xl border border-[#DAE0E9] bg-white shadow-sm"
+      className="flex flex-col rounded-2xl border border-slate-200/80 bg-white/85 shadow-lg shadow-slate-900/5 backdrop-blur-md transition-colors duration-300 dark:border-[#243447]/90 dark:bg-[#0F1823]/82 dark:shadow-black/30"
     >
       <div
         role="tablist"
         aria-label="Review sections"
-        className="flex border-b border-[#E8ECF1] px-2 pt-2"
+        className="flex overflow-x-auto border-b border-slate-200/70 px-2 pt-2 dark:border-[#1E2D3D]"
       >
         {TABS.map(({ id, label, Icon }) => {
           const isSelected = activeTab === id;
@@ -92,10 +90,10 @@ export function ReviewPanel({
               role="tab"
               aria-selected={isSelected}
               onClick={() => onTabChange(id)}
-              className={`inline-flex items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-sm font-medium transition ${
                 isSelected
-                  ? 'border-[#172B4D] text-[#172B4D]'
-                  : 'border-transparent text-[#667085] hover:text-[#172B4D]'
+                  ? 'border-cyan-600 text-slate-900 dark:border-cyan-400 dark:text-cyan-300'
+                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
               <Icon className="h-4 w-4" aria-hidden="true" />
@@ -106,7 +104,7 @@ export function ReviewPanel({
       </div>
 
       {doc.meta.mode === 'local_fallback' && doc.meta.fallbackReason && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F0CE84] bg-[#FEF7E6] px-4 py-2 text-[11px] text-[#945C0A]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F0CE84] bg-[#FEF7E6] px-4 py-2 text-[11px] text-[#945C0A] dark:border-amber-500/30 dark:bg-amber-950/45 dark:text-amber-200">
           <span>
             <strong>Basic Local Fallback:</strong> {doc.meta.fallbackReason}{' '}
             Rule-based checks only; nuanced context may be missed.
@@ -115,7 +113,7 @@ export function ReviewPanel({
             type="button"
             disabled={isAnalyzing}
             onClick={onRetryAI}
-            className="inline-flex items-center gap-1 rounded border border-[#945C0A]/30 bg-white px-2 py-0.5 font-medium text-[#945C0A] hover:bg-[#FFFDF5] disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-md border border-amber-700/30 bg-white px-2 py-0.5 font-medium text-[#945C0A] transition hover:bg-amber-50 disabled:opacity-50 dark:border-amber-400/30 dark:bg-[#231807] dark:text-amber-300 dark:hover:bg-amber-900/50"
           >
             <RotateCcw className="h-3 w-3" aria-hidden="true" />
             Retry AI

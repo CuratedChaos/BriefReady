@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { Edit3, Lock, Play, Loader2 } from 'lucide-react';
+import { Edit3, Loader2, Lock, Play, Sparkles } from 'lucide-react';
 import { SAMPLE_REQUESTS } from '../data/placeholderData';
 import type { AnalysisMode, HighlightRange } from '../types/brief';
 
@@ -11,7 +11,6 @@ interface SourcePanelProps {
   isAnalyzing: boolean;
   inputError: string | null;
   onAnalyze: () => void;
-  /** When non-null, displays immutable annotated view */
   lockedSourceText: string | null;
   ranges: HighlightRange[];
   activeHighlight: { startOffset: number; endOffset: number } | null;
@@ -106,25 +105,25 @@ export function SourcePanel({
     return out;
   }, [lockedSourceText, ranges, activeHighlight]);
 
-  // Input Mode (Paste Request)
   if (lockedSourceText === null) {
     return (
       <section
         aria-label="Paste Project Request"
-        className="flex flex-col rounded-xl border border-[#DAE0E9] bg-white shadow-sm"
+        className="flex flex-col rounded-2xl border border-slate-200/80 bg-white/85 shadow-lg shadow-slate-900/5 backdrop-blur-md transition-colors duration-300 dark:border-[#243447]/90 dark:bg-[#0F1823]/82 dark:shadow-black/30"
       >
-        <div className="flex items-center justify-between border-b border-[#E8ECF1] px-4 py-3">
-          <h2 className="text-sm font-semibold text-[#172B4D]">
+        <div className="flex items-center justify-between border-b border-slate-200/70 px-5 py-3.5 dark:border-[#1E2D3D]">
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
             Paste Project Request
           </h2>
-          <span className="text-xs text-[#667085]">
-            {draftInput.length} / 8000 chars
+          <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+            {draftInput.length} / 8000
           </span>
         </div>
 
-        <div className="flex flex-1 flex-col gap-3 p-4 sm:p-5">
+        <div className="flex flex-1 flex-col gap-3.5 p-4 sm:p-5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-medium text-[#667085]">
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <Sparkles className="h-3 w-3 text-amber-500" aria-hidden="true" />
               Try a sample:
             </span>
             {SAMPLE_REQUESTS.map((preset) => (
@@ -133,7 +132,7 @@ export function SourcePanel({
                 type="button"
                 onClick={() => onDraftChange(preset.text)}
                 title={preset.description}
-                className="rounded-full border border-[#DAE0E9] bg-[#F6F8FB] px-2.5 py-1 text-[11px] font-medium text-[#172B4D] hover:border-[#3976A8] hover:bg-[#EBF3FA]"
+                className="rounded-full border border-slate-200 bg-slate-50/90 px-3 py-1 text-[11px] font-medium text-slate-700 transition hover:border-cyan-500/60 hover:bg-cyan-50 hover:text-cyan-800 dark:border-[#2B3E54] dark:bg-[#162332]/90 dark:text-slate-200 dark:hover:border-cyan-400/60 dark:hover:bg-cyan-950/60 dark:hover:text-cyan-300"
               >
                 {preset.label}
               </button>
@@ -143,38 +142,41 @@ export function SourcePanel({
           <textarea
             value={draftInput}
             onChange={(e) => onDraftChange(e.target.value)}
-            placeholder="Paste a client email, chat message, or project note here..."
+            placeholder="Paste a raw client email, WhatsApp chat, or project brief here..."
             rows={10}
             aria-label="Project request text"
-            className="min-h-[220px] flex-1 resize-y rounded-lg border border-[#DAE0E9] bg-[#F6F8FB] p-3 text-sm leading-6 text-[#172B4D] placeholder:text-[#667085] focus:border-[#3976A8] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#3976A8]"
+            className="min-h-[230px] flex-1 resize-y rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-sm leading-6 text-slate-900 placeholder:text-slate-400 transition focus:border-cyan-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-cyan-500/25 dark:border-[#26374B] dark:bg-[#09111A]/80 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-cyan-400 dark:focus:bg-[#0B141E]"
           />
 
           {inputError && (
-            <p role="alert" className="text-xs font-medium text-[#A52A3E]">
+            <p
+              role="alert"
+              className="text-xs font-medium text-rose-600 dark:text-rose-400"
+            >
               {inputError}
             </p>
           )}
 
-          <div className="rounded-lg border border-[#E8ECF1] bg-[#F6F8FB] p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs">
-                <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-[#172B4D]">
+          <div className="rounded-xl border border-slate-200/80 bg-slate-50/85 p-3.5 dark:border-[#223244] dark:bg-[#0B131C]/80">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200">
                   <input
                     type="radio"
                     name="analysisMode"
                     checked={preferredMode === 'ai_semantic'}
                     onChange={() => onPreferredModeChange('ai_semantic')}
-                    className="accent-[#3976A8]"
+                    className="accent-cyan-500"
                   />
                   AI Semantic Mode
                 </label>
-                <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-[#344054]">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-slate-600 dark:text-slate-400">
                   <input
                     type="radio"
                     name="analysisMode"
                     checked={preferredMode === 'local_fallback'}
                     onChange={() => onPreferredModeChange('local_fallback')}
-                    className="accent-[#3A8C87]"
+                    className="accent-amber-500"
                   />
                   Basic Local Mode
                 </label>
@@ -183,7 +185,7 @@ export function SourcePanel({
                 type="button"
                 disabled={isAnalyzing}
                 onClick={onAnalyze}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#172B4D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#10203A] disabled:cursor-not-allowed disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-[#3976A8]"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#172B4D] to-[#0E4A66] px-4 py-2 text-xs font-semibold text-white shadow-md transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-cyan-400 dark:from-cyan-500 dark:to-teal-500 dark:text-[#071018]"
               >
                 {isAnalyzing ? (
                   <>
@@ -198,10 +200,10 @@ export function SourcePanel({
                 )}
               </button>
             </div>
-            <p className="mt-2 text-[11px] leading-snug text-[#667085]">
+            <p className="mt-2 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
               {preferredMode === 'ai_semantic'
-                ? 'In AI Semantic Mode, only the text above is sent through /api/analyze to an external LLM provider (falls back locally if unavailable).'
-                : 'Basic Local Mode runs 100% in your browser with zero network calls. It extracts explicit keywords, dates, and vague terms only.'}
+                ? 'Sends only the pasted text to /api/analyze for semantic extraction; falls back locally if unavailable.'
+                : 'Runs 100% locally in your browser with zero external requests (keyword & rule-based matching).'}
             </p>
           </div>
         </div>
@@ -209,51 +211,52 @@ export function SourcePanel({
     );
   }
 
-  // Immutable Annotated Review Mode
   return (
     <section
       aria-label="Original Project Request"
-      className="flex flex-col rounded-xl border border-[#DAE0E9] bg-white shadow-sm"
+      className="flex flex-col rounded-2xl border border-slate-200/80 bg-white/85 shadow-lg shadow-slate-900/5 backdrop-blur-md transition-colors duration-300 dark:border-[#243447]/90 dark:bg-[#0F1823]/82 dark:shadow-black/30"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8ECF1] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 px-5 py-3.5 dark:border-[#1E2D3D]">
         <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold text-[#172B4D]">
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
             Original Request
           </h2>
-          <span className="inline-flex items-center gap-1 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] font-medium text-[#475467]">
-            <Lock className="h-3 w-3" aria-hidden="true" />
+          <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:border-[#2B3E54] dark:bg-[#172433] dark:text-slate-300">
+            <Lock className="h-2.5 w-2.5" aria-hidden="true" />
             Read-only
           </span>
         </div>
         <button
           type="button"
           onClick={onEditSource}
-          className="inline-flex items-center gap-1 rounded-md border border-[#DAE0E9] bg-white px-2.5 py-1 text-xs font-medium text-[#172B4D] hover:bg-[#F6F8FB]"
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white/90 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-[#2B3E54] dark:bg-[#152230] dark:text-slate-200 dark:hover:bg-[#1E3044]"
         >
           <Edit3 className="h-3 w-3" aria-hidden="true" />
-          Edit Source &amp; Re-Analyze
+          Edit &amp; Re-Analyze
         </button>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 sm:p-5">
-        <div className="whitespace-pre-wrap text-sm leading-7 text-[#172B4D]">
+        <div className="whitespace-pre-wrap text-sm leading-7 text-slate-800 dark:text-slate-200">
           {segments.map((seg, idx) => {
             if (seg.kind === 'plain' && !seg.isActive) {
               return <span key={`${seg.start}-${idx}`}>{seg.text}</span>;
             }
             const underline =
               seg.kind === 'Conflict'
-                ? 'decoration-[#A52A3E] bg-[#FDF0F2]'
+                ? 'decoration-[#A52A3E] bg-[#FDF0F2] text-slate-900 dark:bg-[#4A1725]/85 dark:text-rose-100 dark:decoration-rose-400'
                 : seg.kind === 'Unclear'
-                  ? 'decoration-[#C27803] bg-[#FEF7E6]'
-                  : 'decoration-[#15704A] bg-[#ECFAF3]';
-            const activeRing = seg.isActive ? 'ring-2 ring-[#172B4D]' : '';
+                  ? 'decoration-[#C27803] bg-[#FEF7E6] text-slate-900 dark:bg-[#422C0B]/85 dark:text-amber-100 dark:decoration-amber-400'
+                  : 'decoration-[#15704A] bg-[#ECFAF3] text-slate-900 dark:bg-[#0D3A2A]/85 dark:text-emerald-100 dark:decoration-emerald-400';
+            const activeRing = seg.isActive
+              ? 'ring-2 ring-[#172B4D] dark:ring-cyan-400'
+              : '';
 
             return (
               <mark
                 key={`${seg.start}-${idx}`}
                 ref={seg.isActive ? activeMarkRef : null}
-                className={`rounded-sm px-0.5 text-[#172B4D] underline decoration-2 underline-offset-2 transition-colors ${underline} ${activeRing}`}
+                className={`rounded-sm px-0.5 underline decoration-2 underline-offset-2 transition-colors ${underline} ${activeRing}`}
               >
                 {seg.text}
               </mark>
@@ -262,20 +265,22 @@ export function SourcePanel({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-4 border-t border-[#E8ECF1] px-4 py-2.5 text-[11px] text-[#667085]">
+      <div className="flex flex-wrap items-center gap-4 border-t border-slate-200/70 px-5 py-2.5 text-[11px] text-slate-500 dark:border-[#1E2D3D] dark:text-slate-400">
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-[#15704A]" />
+          <span className="h-2 w-2 rounded-full bg-emerald-500 dark:bg-emerald-400" />
           Confirmed
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-[#C27803]" />
+          <span className="h-2 w-2 rounded-full bg-amber-500 dark:bg-amber-400" />
           Unclear
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-[#A52A3E]" />
+          <span className="h-2 w-2 rounded-full bg-rose-500 dark:bg-rose-400" />
           Conflict
         </span>
-        <span className="ml-auto">{lockedSourceText.length} chars</span>
+        <span className="ml-auto font-mono">
+          {lockedSourceText.length} chars
+        </span>
       </div>
     </section>
   );

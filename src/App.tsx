@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AmbientBackground } from './components/AmbientBackground';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { Header } from './components/Header';
 import { ReviewPanel } from './components/ReviewPanel';
@@ -28,6 +29,18 @@ import {
   saveBriefDocument,
 } from './utils/storage';
 
+type ThemeMode = 'dark' | 'light';
+
+function getInitialTheme(): ThemeMode {
+  try {
+    return window.localStorage.getItem('briefready_theme') === 'light'
+      ? 'light'
+      : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
 function buildDocumentFromLLM(
   sourceText: string,
   payload: RawLLMPayload
@@ -51,7 +64,9 @@ function buildDocumentFromLLM(
     })
   );
 
-  const rawQuestions = Array.isArray(payload.questions) ? payload.questions : [];
+  const rawQuestions = Array.isArray(payload.questions)
+    ? payload.questions
+    : [];
   const llmQuestions: ClientQuestion[] = rawQuestions
     .filter((q) => q && typeof q.text === 'string' && q.text.trim())
     .map((q, idx): ClientQuestion => {
@@ -196,6 +211,7 @@ function buildDocumentFromLLM(
 }
 
 export default function App() {
+  const [theme, setTheme] = useState<ThemeMode>(() => getInitialTheme());
   const initialLoad = useMemo(() => loadBriefDocument(), []);
   const [storageError, setStorageError] = useState<string | null>(
     initialLoad.error
@@ -218,6 +234,20 @@ export default function App() {
   } | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showEditConfirm, setShowEditConfirm] = useState(false);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      window.localStorage.setItem('briefready_theme', theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
 
   useEffect(() => {
     const { ok, error } = saveBriefDocument(doc);
@@ -317,6 +347,16 @@ export default function App() {
       }
     }
     return ranges;
+  }, [doc]);
+
+  const metrics = useMemo(() => {
+    if (!doc) return null;
+    return {
+      confirmed: doc.items.filter((i) => i.status === 'Confirmed').length,
+      unclear: doc.items.filter((i) => i.status === 'Unclear').length,
+      missing: doc.items.filter((i) => i.status === 'Missing').length,
+      conflicts: doc.conflicts.length,
+    };
   }, [doc]);
 
   const handleHighlight = (
@@ -461,10 +501,16 @@ export default function App() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F6F8FB]">
+    <div className="relative flex min-h-screen flex-col">
+      <AmbientBackground />
+
       <Header
         mode={doc?.meta.mode ?? null}
         hasData={doc !== null || draftInput.length > 0}
+        theme={theme}
+        onToggleTheme={() =>
+          setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
+        }
         onRequestDeleteAll={() => setShowDeleteConfirm(true)}
       />
 
@@ -473,11 +519,66 @@ export default function App() {
           role="alert"
           className="mx-auto mt-3 w-full max-w-7xl px-4 sm:px-6"
         >
-          <div className="rounded-lg border border-[#F0CE84] bg-[#FEF7E6] px-4 py-2 text-xs text-[#945C0A]">
+          <div className="rounded-xl border border-[#F0CE84] bg-[#FEF7E6] px-4 py-2 text-xs text-[#945C0A] dark:border-amber-500/30 dark:bg-amber-950/60 dark:text-amber-200">
             {storageError}
           </div>
         </div>
       )}
+
+      {/* Clean studio intro strip (compact so workspace stays above the fold) */}
+      <div className="mx-auto w-full max-w-7xl px-4 pt-6 sm:px-6">
+        {!doc ? (
+          <div className="mb-1">
+            <h2 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
+              Turn messy client asks into{' '}
+              <span className="bg-gradient-to-r from-cyan-600 to-teal-500 bg-clip-text text-transparent dark:from-cyan-300 dark:to-amber-300">
+                verified briefs.
+              </span>
+            </h2>
+            <p className="mt-1 font-mono text-xs tracking-wide text-slate-600 dark:text-slate-300/90">
+              SOURCE-QUOTED AUDIT &middot; CONFLICT DETECTION &middot; EDITABLE
+              CHECKLIST &amp; CLIENT QUESTIONS
+            </p>
+          </div>
+        ) : (
+          metrics && (
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="rounded-xl border border-emerald-200/80 bg-white/80 px-4 py-2.5 backdrop-blur-md dark:border-emerald-500/25 dark:bg-[#0F1A24]/80">
+                <div className="font-mono text-[11px] uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                  Confirmed
+                </div>
+                <div className="mt-0.5 text-xl font-bold text-slate-900 dark:text-white">
+                  {metrics.confirmed}
+                </div>
+              </div>
+              <div className="rounded-xl border border-amber-200/80 bg-white/80 px-4 py-2.5 backdrop-blur-md dark:border-amber-500/25 dark:bg-[#0F1A24]/80">
+                <div className="font-mono text-[11px] uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                  Unclear
+                </div>
+                <div className="mt-0.5 text-xl font-bold text-slate-900 dark:text-white">
+                  {metrics.unclear}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200/90 bg-white/80 px-4 py-2.5 backdrop-blur-md dark:border-[#2A3B50] dark:bg-[#0F1A24]/80">
+                <div className="font-mono text-[11px] uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                  Missing
+                </div>
+                <div className="mt-0.5 text-xl font-bold text-slate-900 dark:text-white">
+                  {metrics.missing}
+                </div>
+              </div>
+              <div className="rounded-xl border border-rose-200/80 bg-white/80 px-4 py-2.5 backdrop-blur-md dark:border-rose-500/25 dark:bg-[#0F1A24]/80">
+                <div className="font-mono text-[11px] uppercase tracking-wider text-rose-700 dark:text-rose-300">
+                  Conflicts
+                </div>
+                <div className="mt-0.5 text-xl font-bold text-slate-900 dark:text-white">
+                  {metrics.conflicts}
+                </div>
+              </div>
+            </div>
+          )
+        )}
+      </div>
 
       <main className="mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 gap-4 p-4 sm:p-6 lg:grid-cols-2">
         <SourcePanel
@@ -488,7 +589,9 @@ export default function App() {
           isAnalyzing={isAnalyzing}
           inputError={inputError}
           onAnalyze={() => void runAnalysis(draftInput, preferredMode)}
-          lockedSourceText={isEditingSource || !doc ? null : doc.meta.sourceText}
+          lockedSourceText={
+            isEditingSource || !doc ? null : doc.meta.sourceText
+          }
           ranges={highlightRanges}
           activeHighlight={activeHighlight}
           onEditSource={() => setShowEditConfirm(true)}
