@@ -1,4 +1,3 @@
-// Minimal inline Vercel/Node-compatible types so this compiles without @vercel/node
 interface Req {
   method?: string;
   body?: unknown;
@@ -24,7 +23,7 @@ Return ONLY valid JSON matching this exact shape (no markdown fences, no comment
       "quote": "exact verbatim substring from the request, or null if Missing",
       "contextBefore": "up to 3 words before the quote, or null",
       "contextAfter": "up to 3 words after the quote, or null",
-      "reason": "brief explanation of why Confirmed, Unclear, or Missing"
+      "reason": "brief, natural explanation (avoid repetitive phrasing)"
     }
   ],
   "conflicts": [
@@ -33,23 +32,29 @@ Return ONLY valid JSON matching this exact shape (no markdown fences, no comment
       "summary": "short conflict summary",
       "statementA": { "quote": "exact verbatim substring", "contextBefore": null, "contextAfter": null },
       "statementB": { "quote": "exact verbatim substring", "contextBefore": null, "contextAfter": null },
-      "question": "neutral clarifying question without choosing a winner"
+      "question": "neutral clarifying question without picking a winner"
     }
   ],
   "questions": [
     {
       "priority": "Conflict | Blocker | Clarifier",
-      "text": "clear, concise question for the client"
+      "text": "clear, concise, naturally varied question tailored to the client's exact words"
     }
   ]
 }
 Rules:
 1. NEVER return character offsets (startOffset/endOffset). Return exact verbatim quotes only.
-2. NEVER promote assumptions or vague words ("modern", "simple", "quickly", "ASAP") to Confirmed.
-3. Status (Confirmed/Unclear/Missing) and Confidence (High/Medium/Low) are independent. A clearly absent budget is Missing with High confidence.
-4. Evaluate negation/uncertainty at the clause level—do not let "not" in one sentence alter an unrelated requirement.
-5. Only flag conflicts when two statements contradict the same metric/entity with NO explicit revision ("actually", "instead"). Ignore compatible subsets ("5 pages total, 3 with forms").
-6. Always include a Missing item if any of these are absent: Deliverables, Features, Timeline, Content ownership, Budget, DefinitionOfDone.`;
+2. NEVER promote assumptions or vague words ("modern", "clean", "unique", "bespoke", "simple", "quickly", "ASAP", "immediately", "enterprise-level", "unlimited", unspecified "AI features") to Confirmed — mark them Unclear.
+3. Explicitly detect undecided/deferred choices across any phrasing ("haven't finalized", "will decide later", "TBD", "pending", "not sure yet") as Missing items (e.g., brand name, product categories, target audience, payment provider/gateway).
+4. Actively check ALL contradiction types (ignoring explicit revisions like "actually"/"instead"):
+   - Auth/access conflicts (guest checkout vs mandatory login)
+   - Originality vs exact copy/clone conflicts ("unique" vs "look exactly like X")
+   - Timeline conflicts (target launch date relative to Current Date vs minimum stated build duration, or two conflicting launch dates)
+   - Quantity/page count conflicts (ignoring compatible subsets like "5 pages total, of which 3...")
+   - Technical conflicts (no backend / static site vs dynamic auth/tracking/payments)
+   - Budget vs scope mismatches (very low budget vs enterprise/AI/unlimited demands)
+5. Vary your wording naturally across summaries, reasons, and questions — never repeat robotic templates.
+6. Always include Missing items if any of these are absent: Deliverables, Features, Timeline, Content/Brand ownership, Budget, DefinitionOfDone.`;
 
 export default async function handler(req: Req, res: Res): Promise<void> {
   res.setHeader('Content-Type', 'application/json');
@@ -104,6 +109,7 @@ export default async function handler(req: Req, res: Res): Promise<void> {
     return;
   }
 
+  const todayIso = new Date().toISOString().slice(0, 10);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 20000);
 
@@ -116,11 +122,14 @@ export default async function handler(req: Req, res: Res): Promise<void> {
       },
       body: JSON.stringify({
         model,
-        temperature: 0.1,
+        temperature: 0.15,
         response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: `Analyze this project request:\n\n${rawText}` },
+          {
+            role: 'user',
+            content: `Current date: ${todayIso}\n\nAnalyze this project request:\n\n${rawText}`,
+          },
         ],
       }),
       signal: controller.signal,

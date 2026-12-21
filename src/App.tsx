@@ -519,19 +519,18 @@ export default function App() {
           role="alert"
           className="mx-auto mt-3 w-full max-w-7xl px-4 sm:px-6"
         >
-          <div className="rounded-xl border border-[#F0CE84] bg-[#FEF7E6] px-4 py-2 text-xs text-[#945C0A] dark:border-amber-500/30 dark:bg-amber-950/60 dark:text-amber-200">
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/60 dark:text-amber-200">
             {storageError}
           </div>
         </div>
       )}
 
-      {/* Clean studio intro strip (compact so workspace stays above the fold) */}
       <div className="mx-auto w-full max-w-7xl px-4 pt-6 sm:px-6">
         {!doc ? (
           <div className="mb-1">
-            <h2 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
+            <h2 className="text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl dark:text-white">
               Turn messy client asks into{' '}
-              <span className="bg-gradient-to-r from-cyan-600 to-teal-500 bg-clip-text text-transparent dark:from-cyan-300 dark:to-amber-300">
+              <span className="bg-gradient-to-r from-[#0369A1] to-[#0D9488] bg-clip-text text-transparent dark:from-cyan-300 dark:to-amber-300">
                 verified briefs.
               </span>
             </h2>
@@ -543,35 +542,35 @@ export default function App() {
         ) : (
           metrics && (
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-              <div className="rounded-xl border border-emerald-200/80 bg-white/80 px-4 py-2.5 backdrop-blur-md dark:border-emerald-500/25 dark:bg-[#0F1A24]/80">
-                <div className="font-mono text-[11px] uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+              <div className="rounded-xl border border-emerald-200 bg-white/95 px-4 py-2.5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] backdrop-blur-md dark:border-emerald-500/25 dark:bg-[#0F1A24]/80">
+                <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
                   Confirmed
                 </div>
-                <div className="mt-0.5 text-xl font-bold text-slate-900 dark:text-white">
+                <div className="mt-0.5 text-xl font-bold text-[#0F172A] dark:text-white">
                   {metrics.confirmed}
                 </div>
               </div>
-              <div className="rounded-xl border border-amber-200/80 bg-white/80 px-4 py-2.5 backdrop-blur-md dark:border-amber-500/25 dark:bg-[#0F1A24]/80">
-                <div className="font-mono text-[11px] uppercase tracking-wider text-amber-700 dark:text-amber-300">
+              <div className="rounded-xl border border-amber-200 bg-white/95 px-4 py-2.5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] backdrop-blur-md dark:border-amber-500/25 dark:bg-[#0F1A24]/80">
+                <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-300">
                   Unclear
                 </div>
-                <div className="mt-0.5 text-xl font-bold text-slate-900 dark:text-white">
+                <div className="mt-0.5 text-xl font-bold text-[#0F172A] dark:text-white">
                   {metrics.unclear}
                 </div>
               </div>
-              <div className="rounded-xl border border-slate-200/90 bg-white/80 px-4 py-2.5 backdrop-blur-md dark:border-[#2A3B50] dark:bg-[#0F1A24]/80">
-                <div className="font-mono text-[11px] uppercase tracking-wider text-slate-600 dark:text-slate-400">
+              <div className="rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] backdrop-blur-md dark:border-[#2A3B50] dark:bg-[#0F1A24]/80">
+                <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                   Missing
                 </div>
-                <div className="mt-0.5 text-xl font-bold text-slate-900 dark:text-white">
+                <div className="mt-0.5 text-xl font-bold text-[#0F172A] dark:text-white">
                   {metrics.missing}
                 </div>
               </div>
-              <div className="rounded-xl border border-rose-200/80 bg-white/80 px-4 py-2.5 backdrop-blur-md dark:border-rose-500/25 dark:bg-[#0F1A24]/80">
-                <div className="font-mono text-[11px] uppercase tracking-wider text-rose-700 dark:text-rose-300">
+              <div className="rounded-xl border border-rose-200 bg-white/95 px-4 py-2.5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] backdrop-blur-md dark:border-rose-500/25 dark:bg-[#0F1A24]/80">
+                <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-rose-700 dark:text-rose-300">
                   Conflicts
                 </div>
-                <div className="mt-0.5 text-xl font-bold text-slate-900 dark:text-white">
+                <div className="mt-0.5 text-xl font-bold text-[#0F172A] dark:text-white">
                   {metrics.conflicts}
                 </div>
               </div>

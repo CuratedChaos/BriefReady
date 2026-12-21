@@ -15,6 +15,12 @@ const PRIORITY_ORDER: Record<QuestionPriority, number> = {
   Clarifier: 2,
 };
 
+const OPENERS = [
+  'Hi! Before we kick off, could you clarify a few quick points?',
+  'Thanks for sending the details — a few quick questions before we lock scope:',
+  'Hi! To avoid any guesswork or rework, could you confirm the following?',
+];
+
 export function QuestionsTab({
   questions,
   onToggleQuestion,
@@ -29,8 +35,9 @@ export function QuestionsTab({
 
   const handleCopy = async () => {
     const selected = sorted.filter((q) => q.selected);
+    const opener = OPENERS[selected.length % OPENERS.length];
     const body = selected.map((q, i) => `${i + 1}. ${q.text}`).join('\n');
-    const message = `Hi! Before we get started, could you clarify a few quick details?\n\n${body}`;
+    const message = `${opener}\n\n${body}`;
     try {
       await navigator.clipboard.writeText(message);
       setCopied(true);
@@ -42,7 +49,7 @@ export function QuestionsTab({
 
   if (sorted.length === 0) {
     return (
-      <div className="rounded-xl border border-[#A6E0C4] bg-[#ECFAF3] p-5 text-center text-sm text-[#15704A] dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-300">
+      <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-center text-sm font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-300">
         No major gaps or conflicts detected—the brief looks ready to confirm!
       </div>
     );
@@ -51,8 +58,8 @@ export function QuestionsTab({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          <span className="font-mono font-medium text-slate-800 dark:text-slate-200">
+        <p className="text-xs text-slate-600 dark:text-slate-400">
+          <span className="font-mono font-semibold text-slate-900 dark:text-slate-200">
             {selectedCount}
           </span>{' '}
           of {questions.length} selected (Conflicts &rarr; Blockers &rarr;
@@ -62,7 +69,7 @@ export function QuestionsTab({
           type="button"
           disabled={selectedCount === 0}
           onClick={handleCopy}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#172B4D] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#10203A] disabled:cursor-not-allowed disabled:opacity-40 dark:bg-cyan-500 dark:text-[#071018] dark:hover:bg-cyan-400"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#1E293B] disabled:cursor-not-allowed disabled:opacity-40 dark:bg-cyan-500 dark:text-[#071018] dark:hover:bg-cyan-400"
         >
           {copied ? (
             <>
@@ -84,8 +91,8 @@ export function QuestionsTab({
             key={q.id}
             className={`rounded-xl border p-3 transition ${
               q.selected
-                ? 'border-slate-200 bg-white/90 dark:border-[#243447] dark:bg-[#121D2A]/85'
-                : 'border-slate-200/70 bg-slate-50/70 opacity-65 dark:border-[#1E2B3A] dark:bg-[#0D1621]/65'
+                ? 'border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-[#243447] dark:bg-[#121D2A]/85'
+                : 'border-slate-200/70 bg-slate-50/80 opacity-65 dark:border-[#1E2B3A] dark:bg-[#0D1621]/65'
             }`}
           >
             <div className="flex items-start gap-2.5">
@@ -94,7 +101,7 @@ export function QuestionsTab({
                 checked={q.selected}
                 onChange={() => onToggleQuestion(q.id)}
                 aria-label={`Include question: ${q.text}`}
-                className="mt-1 h-4 w-4 accent-cyan-500"
+                className="mt-1 h-4 w-4 accent-sky-600 dark:accent-cyan-500"
               />
               <div className="min-w-0 flex-1 space-y-1.5">
                 <PriorityBadge priority={q.priority} />
@@ -103,7 +110,7 @@ export function QuestionsTab({
                   value={q.text}
                   onChange={(e) => onUpdateQuestionText(q.id, e.target.value)}
                   aria-label="Edit client question"
-                  className="w-full resize-y rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-sm text-slate-900 focus:border-cyan-500 focus:bg-white focus:outline-none focus:ring-1 focus:ring-cyan-500 dark:border-[#2A3B50] dark:bg-[#0B131C] dark:text-slate-100 dark:focus:border-cyan-400"
+                  className="w-full resize-y rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1.5 text-sm text-slate-900 focus:border-sky-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-sky-500 dark:border-[#2A3B50] dark:bg-[#0B131C] dark:text-slate-100 dark:focus:border-cyan-400"
                 />
               </div>
             </div>

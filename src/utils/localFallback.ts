@@ -13,6 +13,12 @@ import {
   resolveQuoteOffset,
 } from './offsetResolver';
 
+interface TextSpan {
+  text: string;
+  start: number;
+  end: number;
+}
+
 const NUMBER_WORDS: Record<string, number> = {
   one: 1,
   two: 2,
@@ -28,32 +34,387 @@ const NUMBER_WORDS: Record<string, number> = {
   twelve: 12,
   fifteen: 15,
   twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fifty: 50,
+  sixty: 60,
+  ninety: 90,
 };
 
+const MONTHS: Record<string, number> = {
+  jan: 0, january: 0,
+  feb: 1, february: 1,
+  mar: 2, march: 2,
+  apr: 3, april: 3,
+  may: 4,
+  jun: 5, june: 5,
+  jul: 6, july: 6,
+  aug: 7, august: 7,
+  sep: 8, sept: 8, september: 8,
+  oct: 9, october: 9,
+  nov: 10, november: 10,
+  dec: 11, december: 11,
+};
+
+const REVISION_RE =
+  /\b(actually|instead|scratch that|change it to|updated to|ignore my earlier|revised to|disregard the earlier|never mind)\b/i;
+const SUBSET_RE = /\b(of which|out of those|including|specifically)\b/i;
+const CONTRAST_SPLIT_RE = /\b(?:but|however|yet|although|while|whereas)\b/i;
+
+function pickVariant(seed: string, variants: string[]): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return variants[hash % variants.length];
+}
+
 function parseQty(token: string): number | null {
-  const lower = token.toLowerCase();
+  const lower = token.toLowerCase().trim();
   if (/^\d+$/.test(lower)) return Number(lower);
   return NUMBER_WORDS[lower] ?? null;
 }
 
-const VAGUE_TERMS: { term: string; category: ItemCategory; why: string }[] = [
-  { term: 'modern', category: 'Deliverable', why: 'Subjective visual style; needs reference sites or brand guidelines.' },
-  { term: 'clean', category: 'Deliverable', why: 'Subjective design preference; clarify layout expectations.' },
-  { term: 'simple', category: 'Deliverable', why: 'Unclear complexity boundary; specify exact pages and features.' },
-  { term: 'minimal', category: 'Deliverable', why: 'Subjective visual scope; share examples.' },
-  { term: 'professional', category: 'Deliverable', why: 'Subjective tone/style expectation.' },
-  { term: 'user-friendly', category: 'Feature', why: 'Unmeasurable usability term; define concrete user flows.' },
-  { term: 'scalable', category: 'Feature', why: 'No expected user volume or technical target specified.' },
-  { term: 'quickly', category: 'Timeline', why: 'No calendar deadline or milestone date specified.' },
-  { term: 'asap', category: 'Timeline', why: 'Urgent wording without a concrete due date.' },
-  { term: 'soon', category: 'Timeline', why: 'No target completion date defined.' },
-  { term: 'urgent', category: 'Timeline', why: 'Priority stated without an exact delivery date.' },
-  { term: 'fast', category: 'Timeline', why: 'No measurable deadline or performance target.' },
+function toDays(amount: number, unit: string): number {
+  const u = unit.toLowerCase();
+  if (u.startsWith('week')) return amount * 7;
+  if (u.startsWith('month')) return amount * 30;
+  return amount;
+}
+
+function splitSentences(source: string): TextSpan[] {
+  const out: TextSpan[] = [];
+  let start = 0;
+  const abbrevRe = /\b(?:rs|mr|mrs|ms|dr|etc|vs|no|e\.g|i\.e)$/i;
+
+  const pushSlice = (s: number, e: number) => {
+    const raw = source.slice(s, e);
+    const leading = raw.search(/\S/);
+    if (leading === -1) return;
+    const trimmed = raw.trim();
+    out.push({
+      text: trimmed,
+      start: s + leading,
+      end: s + leading + trimmed.length,
+    });
+  };
+
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    const next = source[i + 1] ?? '';
+    const isLineBreak = ch === '\n' || ch === '\r';
+    const isHardEnd = ch === '!' || ch === '?' || ch === ';';
+    let isPeriodEnd = false;
+    if (ch === '.' && (next === ' ' || next === '\n' || next === '\r' || next === '\t' || next === '')) {
+      const before = source.slice(Math.max(0, i - 6), i);
+      isPeriodEnd = !abbrevRe.test(before);
+    }
+
+    if (isLineBreak || isHardEnd || isPeriodEnd) {
+      pushSlice(start, isHardEnd || isPeriodEnd ? i + 1 : i);
+      start = i + 1;
+    }
+  }
+  if (start < source.length) {
+    pushSlice(start, source.length);
+  }
+  return out;
+}
+
+function splitContrastHalves(span: TextSpan): [TextSpan, TextSpan] | null {
+  const m = CONTRAST_SPLIT_RE.exec(span.text);
+  if (!m || m.index === undefined) return null;
+  const leftRaw = span.text.slice(0, m.index).replace(/[,;\s]+$/, '').trim();
+  const rightStartInText = m.index + m[0].length;
+  const rightRawFull = span.text.slice(rightStartInText);
+  const rightLeading = rightRawFull.search(/\S/);
+  if (!leftRaw || rightLeading === -1) return null;
+  const rightRaw = rightRawFull.trim();
+  const leftLead = span.text.search(/\S/);
+  return [
+    {
+      text: leftRaw,
+      start: span.start + (leftLead >= 0 ? leftLead : 0),
+      end: span.start + (leftLead >= 0 ? leftLead : 0) + leftRaw.length,
+    },
+    {
+      text: rightRaw,
+      start: span.start + rightStartInText + rightLeading,
+      end: span.start + rightStartInText + rightLeading + rightRaw.length,
+    },
+  ];
+}
+
+function parseListTopics(rawList: string): string[] {
+  const cleaned = rawList
+    .replace(/[.!?;:]+$/, '')
+    .replace(/\b(?:yet|still|so far|right now|at the moment|for now|later)\b/gi, '')
+    .trim();
+  if (!cleaned) return [];
+  return cleaned
+    .split(/\s*(?:,|\/|\band\b|\bor\b)\s*/i)
+    .map((p) => p.replace(/^(?:the|my|our|a|an|which|final|exact)\s+/i, '').replace(/\s+to use$/i, '').trim())
+    .filter((p) => p.length >= 3 && p.length <= 45);
+}
+
+function inferCategory(topic: string): ItemCategory {
+  const t = topic.toLowerCase();
+  if (/\b(budget|cost|price|pricing|rate|fee|spend)\b/.test(t)) return 'Budget';
+  if (/\b(deadline|launch|date|timeline|schedule|milestone|release)\b/.test(t)) return 'Timeline';
+  if (/\b(brand|name|logo|tagline|copy|content|image|photo|video|asset|font|color|colour|palette|text|description)\b/.test(t)) {
+    return 'Content';
+  }
+  if (/\b(done|sign[- ]?off|handover|hosting|acceptance|criteria|qa|testing)\b/.test(t)) {
+    return 'DefinitionOfDone';
+  }
+  if (/\b(payment|gateway|provider|processor|auth|login|api|cms|crm|email|shipping|courier|stack|platform|database|feature|integration|audience|categor)\b/.test(t)) {
+    return 'Feature';
+  }
+  return 'Deliverable';
+}
+
+function titleCase(str: string): string {
+  return str.charAt(0).toUpperCase() + str.slice(1);
+}
+
+interface VagueRule {
+  key: string;
+  pattern: RegExp;
+  category: ItemCategory;
+  reasons: string[];
+}
+
+const VAGUE_RULES: VagueRule[] = [
+  {
+    key: 'modern',
+    pattern: /\bmodern(?:\s+(?:design|look|ui|layout|style|aesthetic|feel))?\b/i,
+    category: 'Deliverable',
+    reasons: [
+      'Subjective visual style; ask for reference sites or moodboard links.',
+      'Open to broad interpretation; share 2–3 examples of what feels current to you.',
+    ],
+  },
+  {
+    key: 'clean',
+    pattern: /\bclean(?:\s+(?:design|look|ui|layout|interface))?\b/i,
+    category: 'Deliverable',
+    reasons: [
+      'Visual taste varies widely; clarify density, spacing, and typography references.',
+      'Subjective layout phrase; needs visual examples or a style guide.',
+    ],
+  },
+  {
+    key: 'unique',
+    pattern: /\b(?:unique|one[- ]of[- ]a[- ]kind|bespoke|distinctive|original(?:\s+design|\s+concept)?)\b/i,
+    category: 'Deliverable',
+    reasons: [
+      'Unmeasurable originality goal; clarify which elements must stand out from competitors.',
+      'Subjective branding expectation; needs concrete differentiation criteria.',
+    ],
+  },
+  {
+    key: 'sleek',
+    pattern: /\b(?:sleek|minimal(?:ist)?|stylish|trendy|polished|stunning|eye[- ]catching|premium|luxury|high[- ]end|world[- ]class|professional|attractive|cutting[- ]edge|innovative)\b/i,
+    category: 'Deliverable',
+    reasons: [
+      'Aesthetic adjective without measurable criteria; attach visual benchmarks.',
+      'Subjective design wording that needs concrete brand or UI references.',
+    ],
+  },
+  {
+    key: 'enterprise-security',
+    pattern: /\b(?:enterprise[- ](?:level|grade)|bank[- ]grade|military[- ]grade|bulletproof|unhackable)(?:\s+(?:security|infrastructure|protection|compliance))?\b/i,
+    category: 'Feature',
+    reasons: [
+      'No specific security standard named (e.g., OWASP, SSO, encryption, SOC 2, or PCI-DSS).',
+      'Broad security claim with major cost/time impact; specify exact compliance requirements.',
+    ],
+  },
+  {
+    key: 'unlimited',
+    pattern: /\b(?:unlimited|infinite)(?:\s+(?:product\s+listings?|products?|listings?|users?|storage|scale|traffic|bandwidth))?\b/i,
+    category: 'Feature',
+    reasons: [
+      'No realistic peak volume defined; hosting, search, and DB architecture depend on expected scale.',
+      'Open-ended capacity requirement; specify realistic launch and 12-month volume targets.',
+    ],
+  },
+  {
+    key: 'scalable',
+    pattern: /\b(?:scalable|robust|high[- ]performance|future[- ]proof|blazing\s+fast|lightning\s+fast|zero\s+downtime)\b/i,
+    category: 'Feature',
+    reasons: [
+      'Lacks numeric targets (concurrent users, response time, uptime SLA, or traffic forecast).',
+      'Non-functional goal without measurable acceptance criteria.',
+    ],
+  },
+  {
+    key: 'usability',
+    pattern: /\b(?:user[- ]friendly|intuitive|seamless|smooth|effortless|simple|easy\s+to\s+use)\b/i,
+    category: 'Feature',
+    reasons: [
+      'Broad usability expectation; specify key user journeys and accessibility targets.',
+      'Subjective UX phrasing; clarify exact workflows and device priorities.',
+    ],
+  },
+  {
+    key: 'ai-vague',
+    pattern: /\bai[- ]?(?:powered|recommendations?|personalization|assistant|features?)\b/i,
+    category: 'Feature',
+    reasons: [
+      'AI behavior is unspecified (rule-based tags, collaborative filtering, or external LLM API).',
+      'Clarify expected data sources, accuracy bar, and ongoing API/model hosting costs.',
+    ],
+  },
+  {
+    key: 'urgency',
+    pattern: /\b(?:quickly|asap|soon|urgent(?:ly)?|immediately|right\s+away|straight\s+away|rush|short\s+notice)\b/i,
+    category: 'Timeline',
+    reasons: [
+      'Urgent wording without confirmed milestone dates or phased delivery priorities.',
+      'Signals speed pressure; needs an explicit calendar deadline or MVP cutline.',
+    ],
+  },
 ];
 
-const REVISION_RE =
-  /\b(actually|instead|scratch that|change it to|updated to|ignore my earlier|revised to)\b/i;
-const SUBSET_RE = /\b(of which|out of those|including|specifically)\b/i;
+const GUEST_ACCESS_RE =
+  /\b(?:without\s+(?:creating|making|needing|requiring|registering|having)\s+(?:an?\s+)?(?:account|profile|login|sign[- ]?in)|no\s+(?:account|login|sign[- ]?up|registration)\s+(?:needed|required|necessary)|guest\s+checkout|check\s*out\s+as\s+(?:a\s+)?guest|(?:order|purchase|buy|shop)\s+without\s+(?:logging\s+in|signing\s+in|accounts?|registering)|skip\s+(?:login|sign[- ]?in|registration)|anonymous\s+(?:checkout|orders?|purchase))\b/i;
+
+const MANDATORY_LOGIN_RE =
+  /\b(?:must\s+(?:log\s*in|sign\s*in|create\s+an?\s+account|register)|required\s+to\s+(?:log\s*in|sign\s*in|register|have\s+an?\s+account)|login\s+(?:is\s+)?(?:required|mandatory)|sign[- ]?in\s+(?:is\s+)?(?:required|mandatory)|account\s+(?:is\s+)?(?:required|mandatory)|mandatory\s+(?:login|sign[- ]?in|account|registration)|only\s+(?:logged[- ]in|registered)\s+(?:users?|customers?)\s+can\s+(?:order|buy|purchase|checkout)|(?:every|all)\s+(?:customer|user|buyer)s?\s+(?:must|has\s+to|have\s+to|need(?:s)?\s+to)\s+(?:log\s*in|sign\s*in|register|create\s+an?\s+account)|(?:log\s*in|sign\s*in)\s+before\s+(?:placing\s+an?\s+order|checking\s+out|purchasing|buying))\b/i;
+
+const ORIGINALITY_RE =
+  /\b(?:unique|original|one[- ]of[- ]a[- ]kind|bespoke|distinctive|completely\s+new|stand\s+out|fresh\s+concept|custom[- ]designed|brand[- ]new\s+look|different\s+from\s+(?:everyone|others|competitors))\b/i;
+
+const CLONE_RE =
+  /\b(?:look\s+(?:just\s+|exactly\s+)?like|exact(?:ly)?\s+(?:copy|clone|replica|same\s+as|like)|identical\s+to|carbon\s+copy\s+of|clone\s+of|copy\s+(?:of|from)|replicate|mirror\s+(?:the\s+)?(?:design|layout|look)|just\s+like\s+[A-Z][\w.]+|same\s+design\s+as|rip\s*off\s+of)\b/i;
+
+const STATIC_SITE_RE =
+  /\b(?:no\s+backend|no\s+database|static\s+(?:site|website|html|pages?)|no\s+server|frontend[- ]only|pure\s+html)\b/i;
+
+const DYNAMIC_FEAT_RE =
+  /\b(?:user\s+(?:accounts?|login|auth(?:entication)?)|order\s+tracking|payment\s+(?:integration|gateway|processing)|checkout|database|admin\s+(?:panel|dashboard)|inventory\s+management|ai\s+recommendations?|real[- ]time\s+sync|cms)\b/i;
+
+const HEAVY_SCOPE_RE =
+  /\b(?:enterprise[- ](?:level|grade)|ai\s+(?:recommendations?|chatbot|engine|personalization|model|assistant)|unlimited\s+(?:products?|product\s+listings?|users?|scale|traffic|listings?)|amazon[- ]?(?:like|scale|clone)|multi[- ]?vendor|marketplace|real[- ]time\s+tracking|payment\s+integration|mobile\s+apps?\s+for\s+(?:ios|android)|custom\s+erp|hipaa|soc\s*2|pci[- ]dss|bank[- ]grade)\b/gi;
+
+const RUSH_NO_Q_RE =
+  /\b(?:without\s+asking\s+(?:too\s+many\s+|any\s+)?questions|don'?t\s+ask\s+(?:too\s+many\s+|any\s+)?questions|skip\s+(?:the\s+)?questions|start\s+(?:immediately|right\s+away|now)\s+without)\b/i;
+
+interface ParsedDateHit {
+  span: TextSpan;
+  daysFromToday: number;
+  label: string;
+}
+
+function extractTargetLaunchDates(sentences: TextSpan[]): ParsedDateHit[] {
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const dayMs = 86400000;
+  const results: ParsedDateHit[] = [];
+
+  for (const s of sentences) {
+    // Skip asset handoff sentences ("provides copy by Jan 5")
+    if (/\b(?:provid(?:e|es|ing)|send|supply|share|deliver(?:s)?\s+(?:the\s+)?(?:copy|logo|assets?|images?))\b/i.test(s.text) &&
+        !/\b(?:launch|go\s+live|release|deploy|site\s+live|website\s+must\s+launch|due|finish)\b/i.test(s.text)) {
+      continue;
+    }
+
+    const relMatch = s.text.match(/\b(?:within|in|by)\s+(\d+|one|two|three|four|five|six|seven|ten|fourteen)\s+(days?|weeks?)\b/i);
+    if (relMatch && /\b(?:launch|live|ready|done|due|deliver|finish|deadline|complete)\b/i.test(s.text)) {
+      const q = parseQty(relMatch[1]);
+      if (q !== null) {
+        results.push({
+          span: s,
+          daysFromToday: toDays(q, relMatch[2]),
+          label: `${q} ${relMatch[2]}`,
+        });
+        continue;
+      }
+    }
+
+    if (/\b(?:tomorrow)\b/i.test(s.text) && /\b(?:launch|live|ready|due|deliver|deadline)\b/i.test(s.text)) {
+      results.push({ span: s, daysFromToday: 1, label: 'tomorrow' });
+      continue;
+    }
+
+    // Month Day [Year]
+    const mdy = s.text.match(
+      /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?\b/i
+    );
+    // Day Month [Year]
+    const dmy = !mdy
+      ? s.text.match(
+          /\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:,?\s*(\d{4}))?\b/i
+        )
+      : null;
+
+    if (mdy || dmy) {
+      const monthName = (mdy ? mdy[1] : dmy![2]).toLowerCase();
+      const dayNum = Number(mdy ? mdy[2] : dmy![1]);
+      const explicitYear = (mdy ? mdy[3] : dmy![3]) ? Number(mdy ? mdy[3] : dmy![3]) : null;
+      const monthIdx = MONTHS[monthName];
+      if (monthIdx === undefined || dayNum < 1 || dayNum > 31) continue;
+
+      let year = explicitYear ?? now.getFullYear();
+      let candidate = new Date(year, monthIdx, dayNum).getTime();
+      if (!explicitYear && candidate < todayStart - dayMs) {
+        year += 1;
+        candidate = new Date(year, monthIdx, dayNum).getTime();
+      }
+      const diff = Math.round((candidate - todayStart) / dayMs);
+      results.push({
+        span: s,
+        daysFromToday: diff,
+        label: (mdy ? mdy[0] : dmy![0]).trim(),
+      });
+    }
+  }
+
+  return results;
+}
+
+interface ParsedDurationHit {
+  span: TextSpan;
+  days: number;
+  label: string;
+}
+
+function extractMinimumDurations(sentences: TextSpan[]): ParsedDurationHit[] {
+  const results: ParsedDurationHit[] = [];
+  const durRe =
+    /\b(?:at\s+least|minimum(?:\s+of)?|no\s+less\s+than|should\s+take|will\s+take|takes?|needs?\s+at\s+least|require[sd]?)\s+(\d+|one|two|three|four|five|six|seven|eight|ten|twelve|fifteen|twenty|thirty|forty|fifty|sixty|ninety)\s+(days?|weeks?|months?)\b/i;
+
+  for (const s of sentences) {
+    const m = s.text.match(durRe);
+    if (!m) continue;
+    const qty = parseQty(m[1]);
+    if (qty === null) continue;
+    results.push({
+      span: s,
+      days: toDays(qty, m[2]),
+      label: `${qty} ${m[2]}`,
+    });
+  }
+  return results;
+}
+
+function parseBudget(source: string): { quote: string; approxInr: number } | null {
+  const match = source.match(
+    /((?:(?:max(?:imum)?\s+)?budget\s+(?:is|of|cap(?:\s+is)?)\s*)?(?:₹|rs\.?|inr|\$|usd|€|eur|£|gbp)\s?\d[\d,]*(?:\.\d+)?(?:\s*[kK])?)/i
+  );
+  if (!match) return null;
+  const raw = match[1].trim();
+  const numPart = raw.match(/(\d[\d,]*(?:\.\d+)?)\s*([kK])?/);
+  if (!numPart) return null;
+  let value = Number(numPart[1].replace(/,/g, ''));
+  if (numPart[2]) value *= 1000;
+  let approxInr = value;
+  if (/\$|usd/i.test(raw)) approxInr = value * 84;
+  else if (/€|eur/i.test(raw)) approxInr = value * 91;
+  else if (/£|gbp/i.test(raw)) approxInr = value * 106;
+  return { quote: raw, approxInr };
+}
 
 function makeItem(
   sourceText: string,
@@ -117,23 +478,55 @@ function makeItem(
   };
 }
 
-/**
- * Honest, deterministic rule-based parser used when offline or when the AI proxy
- * is unavailable. Extracts explicit facts and flags vague terms only.
- */
 export function runLocalFallback(
   sourceText: string,
   fallbackReason?: string | null
 ): BriefDocument {
+  const sentences = splitSentences(sourceText);
   const items: BriefItem[] = [];
   const conflicts: Conflict[] = [];
   const questions: ClientQuestion[] = [];
   const usedSpans = new Set<string>();
+  const usedConflictPairs = new Set<string>();
+  const undecidedTopics: { topic: string; category: ItemCategory; sentence: TextSpan }[] = [];
   let itemIdx = 1;
+  let conflictIdx = 1;
+
+  const pushConflict = (
+    category: ItemCategory,
+    summary: string,
+    spanA: TextSpan,
+    spanB: TextSpan,
+    questionText: string
+  ) => {
+    const key = `${category}:${spanA.start}-${spanB.start}`;
+    if (usedConflictPairs.has(key)) return;
+    usedConflictPairs.add(key);
+
+    const id = `conflict-${conflictIdx++}`;
+    const qId = `q-${id}`;
+    conflicts.push({
+      id,
+      category,
+      summary,
+      statements: [
+        { quote: spanA.text, startOffset: spanA.start, endOffset: spanA.end },
+        { quote: spanB.text, startOffset: spanB.start, endOffset: spanB.end },
+      ],
+      questionId: qId,
+    });
+    questions.push({
+      id: qId,
+      priority: 'Conflict',
+      linkedId: id,
+      text: questionText,
+      selected: true,
+    });
+  };
 
   // 1. Deliverables
   const delivMatch = sourceText.match(
-    /\b((?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)[\s-]+page\s+(?:marketing\s+|portfolio\s+|business\s+)?website|landing page|web app(?:lication)?|mobile app|e-?commerce store|website|portfolio|dashboard)\b/i
+    /\b((?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)[\s-]+page\s+(?:marketing\s+|portfolio\s+|business\s+)?website|e-?commerce\s+(?:website|site|store|platform)|marketplace|web\s+app(?:lication)?|mobile\s+app|saas\s+platform|landing\s+page|portfolio(?:\s+website)?|dashboard|website)\b/i
   );
   if (delivMatch) {
     items.push(
@@ -145,7 +538,10 @@ export function runLocalFallback(
         'Confirmed',
         'High',
         delivMatch[1],
-        'Explicit deliverable phrase detected (local rule match).',
+        pickVariant(delivMatch[1], [
+          'Core deliverable stated explicitly in the request.',
+          'Identified directly from the client request wording.',
+        ]),
         usedSpans
       )
     );
@@ -159,13 +555,282 @@ export function runLocalFallback(
         'Missing',
         'Medium',
         null,
-        'No standard deliverable keyword matched locally; review manually.',
+        'No clear deliverable type detected; clarify what is being built.',
         usedSpans
       )
     );
   }
 
-  // 2. Contradiction check on page counts (skips revisions & subsets)
+  // 2. Explicit Features (broad synonyms)
+  const featRegex =
+    /\b(contact\s+form|payment\s+(?:integration|gateway|processing)|checkout|login|sign[- ]?in|authentication|user\s+accounts?|product\s+listings?|product\s+catalog|ai\s+recommendations?|order\s+tracking|inventory\s+management|admin\s+(?:panel|dashboard)|cms|blog|booking|search|mobile[- ]responsive(?:\s+layout)?|dark\s+mode|analytics|enterprise[- ](?:level|grade)\s+security)\b/gi;
+  const seenFeats = new Set<string>();
+  for (const fm of Array.from(sourceText.matchAll(featRegex))) {
+    const key = fm[1].toLowerCase().replace(/\s+/g, ' ');
+    if (seenFeats.has(key)) continue;
+    seenFeats.add(key);
+    const isVagueFeat = /enterprise[- ]|ai\s+recommendation/i.test(key);
+    items.push(
+      makeItem(
+        sourceText,
+        `item-${itemIdx++}`,
+        'Feature',
+        isVagueFeat ? `Broad feature ask: ${fm[1]}` : `Feature: ${fm[1]}`,
+        isVagueFeat ? 'Unclear' : 'Confirmed',
+        isVagueFeat ? 'Medium' : 'High',
+        fm[1],
+        isVagueFeat
+          ? 'Mentioned as a requirement, but exact behavior, standard, or scope is undefined.'
+          : 'Functional feature explicitly named in the request.',
+        usedSpans
+      )
+    );
+  }
+  if (seenFeats.size === 0) {
+    items.push(
+      makeItem(
+        sourceText,
+        `item-${itemIdx++}`,
+        'Feature',
+        'Specific features & pages',
+        'Missing',
+        'High',
+        null,
+        'No concrete functional features or page breakdown were listed.',
+        usedSpans
+      )
+    );
+  }
+
+  // 3. Extract Undecided / Deferred Decisions dynamically across any domain
+  const deferredPatterns: RegExp[] = [
+    /\b(?:haven'?t|have\s+not|not(?:\s+yet)?)\s+(?:finaliz(?:ed|e)|decid(?:ed|e)|chosen|picked|settled\s+on|confirmed|determined)\s+(?:the\s+|my\s+|our\s+)?([^.!?\n]+)/i,
+    /\b(?:still\s+(?:deciding|finalizing|picking|choosing|figuring\s+out)|yet\s+to\s+(?:decide|finalize|choose|pick|confirm))\s+(?:the\s+|my\s+|our\s+|which\s+)?([^.!?\n]+)/i,
+    /\b(?:will|'?ll)\s+(?:decide|choose|pick|confirm|finalize|share|send)\s+(?:on\s+|which\s+)?([^.!?\n]+?)\s+later\b/i,
+    /\b([^.!?\n]{3,45}?)\s+(?:is|are)\s+(?:tbd|to\s+be\s+decided|to\s+be\s+determined|pending|not\s+ready\s+yet)\b/i,
+  ];
+
+  const seenTopics = new Set<string>();
+  for (const s of sentences) {
+    for (const pat of deferredPatterns) {
+      const m = s.text.match(pat);
+      if (!m || !m[1]) continue;
+      const parsed = parseListTopics(m[1]);
+      for (const topic of parsed) {
+        const key = topic.toLowerCase();
+        if (seenTopics.has(key)) continue;
+        // Skip generic pronoun fragments
+        if (/^(it|that|this|them|all|more|details|things|something)$/.test(key)) continue;
+        seenTopics.add(key);
+        const cat = inferCategory(topic);
+        undecidedTopics.push({ topic, category: cat, sentence: s });
+        items.push(
+          makeItem(
+            sourceText,
+            `item-${itemIdx++}`,
+            cat,
+            `Missing decision: ${titleCase(topic)}`,
+            'Missing',
+            'High',
+            s.text,
+            pickVariant(topic, [
+              `"${topic}" is explicitly deferred or not yet finalized.`,
+              `Client has not confirmed "${topic}" yet; needed before locking scope.`,
+            ]),
+            usedSpans
+          )
+        );
+      }
+      break;
+    }
+  }
+
+  // 4. Vague Terms Scan (multi-synonym)
+  const seenVagueKeys = new Set<string>();
+  const matchedVagueWords: string[] = [];
+  for (const rule of VAGUE_RULES) {
+    if (seenVagueKeys.has(rule.key)) continue;
+    const match = sourceText.match(rule.pattern);
+    if (!match) continue;
+    seenVagueKeys.add(rule.key);
+    matchedVagueWords.push(match[0]);
+    items.push(
+      makeItem(
+        sourceText,
+        `item-${itemIdx++}`,
+        rule.category,
+        `Unclear wording: "${match[0]}"`,
+        'Unclear',
+        'High',
+        match[0],
+        pickVariant(match[0], rule.reasons),
+        usedSpans
+      )
+    );
+  }
+
+  // 5. Explicit Timeline
+  const launchDates = extractTargetLaunchDates(sentences);
+  const minDurations = extractMinimumDurations(sentences);
+  if (launchDates.length > 0) {
+    items.push(
+      makeItem(
+        sourceText,
+        `item-${itemIdx++}`,
+        'Timeline',
+        `Target launch: ${launchDates[0].label}`,
+        'Confirmed',
+        'High',
+        launchDates[0].label,
+        launchDates[0].daysFromToday >= 0
+          ? `Stated target falls roughly ${launchDates[0].daysFromToday} day(s) from today.`
+          : 'Stated target date appears to be in the past; confirm updated year.',
+        usedSpans
+      )
+    );
+  } else if (minDurations.length > 0) {
+    items.push(
+      makeItem(
+        sourceText,
+        `item-${itemIdx++}`,
+        'Timeline',
+        `Stated duration: ${minDurations[0].label}`,
+        'Confirmed',
+        'Medium',
+        minDurations[0].span.text,
+        'Minimum build duration mentioned, though no calendar launch date was set.',
+        usedSpans
+      )
+    );
+  } else if (!items.some((i) => i.category === 'Timeline')) {
+    items.push(
+      makeItem(
+        sourceText,
+        `item-${itemIdx++}`,
+        'Timeline',
+        'Target deadline',
+        'Missing',
+        'High',
+        null,
+        'No concrete release date or build window is stated.',
+        usedSpans
+      )
+    );
+  }
+
+  // 6. Content & Assets (skip duplicate if already captured in undecidedTopics)
+  const hasUndecidedContent = undecidedTopics.some((u) => u.category === 'Content');
+  const contentSentence = sentences.find(
+    (s) =>
+      /\b(copy|logo|content|images?|photos?|assets?|brand\s+guidelines?)\b/i.test(s.text) &&
+      !undecidedTopics.some((u) => u.sentence.start === s.start)
+  );
+  if (contentSentence) {
+    const isUnsettled = /\b(later|not\s+.*\s+yet|tbd|soon|maybe|pending|haven'?t|undecided)\b/i.test(
+      contentSentence.text
+    );
+    items.push(
+      makeItem(
+        sourceText,
+        `item-${itemIdx++}`,
+        'Content',
+        isUnsettled ? 'Pending content / assets' : 'Content & asset ownership',
+        isUnsettled ? 'Unclear' : 'Confirmed',
+        'Medium',
+        contentSentence.text,
+        isUnsettled
+          ? 'Assets are mentioned as pending or delayed without a firm handoff date.'
+          : 'Asset ownership is stated; confirm final delivery format and checklist.',
+        usedSpans
+      )
+    );
+  } else if (!hasUndecidedContent) {
+    items.push(
+      makeItem(
+        sourceText,
+        `item-${itemIdx++}`,
+        'Content',
+        'Content & asset ownership',
+        'Missing',
+        'High',
+        null,
+        'Not specified who writes copy or supplies imagery, logos, and product media.',
+        usedSpans
+      )
+    );
+  }
+
+  // 7. Budget
+  const budgetInfo = parseBudget(sourceText);
+  if (budgetInfo) {
+    items.push(
+      makeItem(
+        sourceText,
+        `item-${itemIdx++}`,
+        'Budget',
+        `Budget cap: ${budgetInfo.quote}`,
+        'Confirmed',
+        'High',
+        budgetInfo.quote,
+        'Explicit spending limit found in the request.',
+        usedSpans
+      )
+    );
+  } else {
+    items.push(
+      makeItem(
+        sourceText,
+        `item-${itemIdx++}`,
+        'Budget',
+        'Project budget',
+        'Missing',
+        'High',
+        null,
+        'No budget ceiling, tier, or funding range mentioned.',
+        usedSpans
+      )
+    );
+  }
+
+  // 8. Definition of Done
+  const dodSentence = sentences.find((s) =>
+    /\b(done\s+means|deployed\s+to|handover|sign[- ]?off|verified\s+on|acceptance\s+criteria)\b/i.test(
+      s.text
+    )
+  );
+  if (dodSentence) {
+    items.push(
+      makeItem(
+        sourceText,
+        `item-${itemIdx++}`,
+        'DefinitionOfDone',
+        'Definition of done',
+        'Confirmed',
+        'Medium',
+        dodSentence.text,
+        'Completion or deployment expectation stated in request.',
+        usedSpans
+      )
+    );
+  } else {
+    items.push(
+      makeItem(
+        sourceText,
+        `item-${itemIdx++}`,
+        'DefinitionOfDone',
+        'Definition of done & handover',
+        'Missing',
+        'High',
+        null,
+        'No sign-off criteria, browser/device QA bar, or domain handover steps defined.',
+        usedSpans
+      )
+    );
+  }
+
+  // ==================== CONTRADICTION ENGINE (6 RULES) ====================
+
+  // Conflict A: Page / Quantity limits
   const pageMatches: { quote: string; value: number; start: number; end: number }[] = [];
   const pageRe =
     /(?:(?:max(?:imum)?(?:\s+of)?|up\s+to|at\s+most)\s+)?(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)[\s-]+pages?(?:\s+website|\s+site)?/gi;
@@ -183,244 +848,202 @@ export function runLocalFallback(
       end: pm.index + pm[0].length,
     });
   }
-  const uniqueCounts = Array.from(new Set(pageMatches.map((m) => m.value)));
-  if (uniqueCounts.length >= 2) {
+  const uniquePageCounts = Array.from(new Set(pageMatches.map((m) => m.value)));
+  if (uniquePageCounts.length >= 2) {
     const first = pageMatches[0];
     const second = pageMatches.find((m) => m.value !== first.value)!;
-    const conflictId = 'conflict-1';
-    const qId = 'q-conflict-1';
-    conflicts.push({
-      id: conflictId,
-      category: 'Deliverable',
-      summary: `Conflicting page counts stated (${first.value} vs. ${second.value}) without an explicit revision.`,
-      statements: [
-        { quote: first.quote, startOffset: first.start, endOffset: first.end },
-        { quote: second.quote, startOffset: second.start, endOffset: second.end },
-      ],
-      questionId: qId,
-    });
+    pushConflict(
+      'Deliverable',
+      `Conflicting page counts stated (${first.value} vs. ${second.value}) without an explicit revision.`,
+      { text: first.quote, start: first.start, end: first.end },
+      { text: second.quote, start: second.start, end: second.end },
+      pickVariant(`${first.value}-${second.value}`, [
+        `You mentioned "${first.quote}" and "${second.quote}" — which page limit should we build toward?`,
+        `Should the final scope follow "${first.quote}" or "${second.quote}"?`,
+      ])
+    );
+  }
+
+  // Conflict B: Guest checkout / No account vs Mandatory login
+  const guestSpan = sentences.find((s) => GUEST_ACCESS_RE.test(s.text) && !REVISION_RE.test(s.text));
+  const loginSpan = sentences.find((s) => MANDATORY_LOGIN_RE.test(s.text) && !REVISION_RE.test(s.text));
+  if (guestSpan && loginSpan && guestSpan.start !== loginSpan.start) {
+    pushConflict(
+      'Feature',
+      'Guest checkout / no-account ordering conflicts with mandatory login before purchase.',
+      guestSpan,
+      loginSpan,
+      pickVariant(guestSpan.text, [
+        'Should shoppers check out as guests without registering, or is signing in mandatory before placing an order?',
+        'How should we reconcile allowing guest orders with requiring every customer to log in first — offer optional guest checkout or enforce accounts?',
+      ])
+    );
+  }
+
+  // Conflict C: Unique / Original design vs Exact clone / copy of another brand
+  let origSpan: TextSpan | null = null;
+  let cloneSpan: TextSpan | null = null;
+  for (const s of sentences) {
+    if (REVISION_RE.test(s.text)) continue;
+    const hasOrig = ORIGINALITY_RE.test(s.text);
+    const hasClone = CLONE_RE.test(s.text);
+    if (hasOrig && hasClone) {
+      const halves = splitContrastHalves(s);
+      if (halves && ORIGINALITY_RE.test(halves[0].text) && CLONE_RE.test(halves[1].text)) {
+        origSpan = halves[0];
+        cloneSpan = halves[1];
+      } else if (halves && CLONE_RE.test(halves[0].text) && ORIGINALITY_RE.test(halves[1].text)) {
+        cloneSpan = halves[0];
+        origSpan = halves[1];
+      } else {
+        origSpan = s;
+        cloneSpan = s;
+      }
+      break;
+    }
+    if (!origSpan && hasOrig) origSpan = s;
+    if (!cloneSpan && hasClone) cloneSpan = s;
+  }
+  if (origSpan && cloneSpan && (origSpan.start !== cloneSpan.start || (ORIGINALITY_RE.test(origSpan.text) && CLONE_RE.test(cloneSpan.text)))) {
+    pushConflict(
+      'Deliverable',
+      'Request asks for a unique/original design while also requiring an exact clone or identical look.',
+      origSpan,
+      cloneSpan,
+      pickVariant(cloneSpan.text, [
+        'Should the layout closely replicate the referenced platform, or take inspiration from its flow with an original visual identity?',
+        'Which direction takes priority: a familiar clone of the referenced layout, or a distinct brand-first design?',
+      ])
+    );
+  }
+
+  // Conflict D: Target Launch Date vs Minimum Development Duration
+  if (launchDates.length > 0 && minDurations.length > 0) {
+    const earliestLaunch = [...launchDates].sort((a, b) => a.daysFromToday - b.daysFromToday)[0];
+    const longestMin = [...minDurations].sort((a, b) => b.days - a.days)[0];
+    if (earliestLaunch.daysFromToday < longestMin.days) {
+      const gapNote =
+        earliestLaunch.daysFromToday >= 0
+          ? `${earliestLaunch.daysFromToday} day(s) left`
+          : 'date already passed';
+      pushConflict(
+        'Timeline',
+        `Target launch (${earliestLaunch.label} — ${gapNote}) conflicts with minimum stated build duration (${longestMin.label}).`,
+        earliestLaunch.span,
+        longestMin.span,
+        pickVariant(`${earliestLaunch.label}-${longestMin.label}`, [
+          `Your target launch (${earliestLaunch.label}) leaves ~${Math.max(0, earliestLaunch.daysFromToday)} day(s), which conflicts with the ${longestMin.label} minimum build time — should we push the launch date or ship a smaller MVP first?`,
+          `Since "${earliestLaunch.label}" is shorter than the stated "${longestMin.label}" requirement, which takes priority: moving the deadline or narrowing launch scope?`,
+        ])
+      );
+    }
+  }
+
+  // Conflict E: Static / No Backend vs Dynamic / Database / Auth features
+  const staticSpan = sentences.find((s) => STATIC_SITE_RE.test(s.text) && !REVISION_RE.test(s.text));
+  const dynamicSpan = sentences.find(
+    (s) => DYNAMIC_FEAT_RE.test(s.text) && !STATIC_SITE_RE.test(s.text) && !REVISION_RE.test(s.text)
+  );
+  if (staticSpan && dynamicSpan) {
+    pushConflict(
+      'Feature',
+      'Static / no-backend constraint conflicts with requested dynamic features (auth, payments, database, or tracking).',
+      staticSpan,
+      dynamicSpan,
+      'You asked for no backend / a static build alongside dynamic features — can we include a backend/managed service, or drop those dynamic flows?'
+    );
+  }
+
+  // Conflict F: Low Budget vs Enterprise / AI / Unlimited Scope
+  if (budgetInfo && budgetInfo.approxInr > 0 && budgetInfo.approxInr <= 15000) {
+    const heavySentence = sentences.find((s) => Array.from(s.text.matchAll(HEAVY_SCOPE_RE)).length >= 1);
+    const budgetSentence = sentences.find((s) => s.text.includes(budgetInfo.quote)) ?? {
+      text: budgetInfo.quote,
+      start: sourceText.indexOf(budgetInfo.quote),
+      end: sourceText.indexOf(budgetInfo.quote) + budgetInfo.quote.length,
+    };
+    if (heavySentence) {
+      const matchedHeavy = Array.from(new Set(Array.from(sourceText.matchAll(HEAVY_SCOPE_RE), (m) => m[0])));
+      pushConflict(
+        'Budget',
+        `Stated budget (${budgetInfo.quote}) appears misaligned with heavy scope demands (${matchedHeavy.slice(0, 3).join(', ')}).`,
+        budgetSentence,
+        heavySentence,
+        pickVariant(budgetInfo.quote, [
+          `With a ceiling of ${budgetInfo.quote}, which core features must ship in phase 1 (since ${matchedHeavy.slice(0, 3).join(', ')} typically exceed that budget)?`,
+          `Is the ${budgetInfo.quote} cap fixed for a lean MVP, or flexible to cover ${matchedHeavy.slice(0, 3).join(', ')}?`,
+        ])
+      );
+    }
+  }
+
+  // ==================== PRIORITIZED CLIENT QUESTIONS ====================
+
+  // Rush-start warning when conflicts or undecided blockers exist
+  const rushSpan = sentences.find((s) => RUSH_NO_Q_RE.test(s.text));
+  if (rushSpan && (conflicts.length > 0 || undecidedTopics.length > 0)) {
+    items.push(
+      makeItem(
+        sourceText,
+        `item-${itemIdx++}`,
+        'Timeline',
+        'Risk: Start requested before resolving blockers',
+        'Unclear',
+        'High',
+        rushSpan.text,
+        'Client wants immediate kickoff without Q&A, yet core requirements conflict or remain undecided.',
+        usedSpans
+      )
+    );
     questions.push({
-      id: qId,
-      priority: 'Conflict',
-      linkedId: conflictId,
-      text: `You mentioned "${first.quote}" and "${second.quote}"—which page limit should we plan for?`,
+      id: `q-${questions.length + 1}`,
+      priority: 'Blocker',
+      linkedId: null,
+      text: 'Before we start coding, could you quickly confirm the blocking conflicts and missing decisions above so we do not build on guesswork?',
       selected: true,
     });
   }
 
-  // 3. Features
-  const featMatches = Array.from(
-    sourceText.matchAll(
-      /\b(contact form|login|authentication|payments?|checkout|cms|blog|booking|search|mobile-responsive(?: layout)?|dark mode|analytics)\b/gi
-    )
-  );
-  if (featMatches.length > 0) {
-    const seen = new Set<string>();
-    for (const fm of featMatches) {
-      const key = fm[1].toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      items.push(
-        makeItem(
-          sourceText,
-          `item-${itemIdx++}`,
-          'Feature',
-          `Feature: ${fm[1]}`,
-          'Confirmed',
-          'Medium',
-          fm[1],
-          'Feature keyword matched directly in request.',
-          usedSpans
-        )
-      );
-    }
-  } else {
-    items.push(
-      makeItem(
-        sourceText,
-        `item-${itemIdx++}`,
-        'Feature',
-        'Specific features & pages',
-        'Missing',
-        'High',
-        null,
-        'No specific functional features (forms, CMS, auth, etc.) were mentioned.',
-        usedSpans
-      )
-    );
+  // Focused blocker questions from undecided/deferred topics
+  const undecidedPayment = undecidedTopics.find((u) => /payment|gateway|processor/i.test(u.topic));
+  if (undecidedPayment) {
+    questions.push({
+      id: `q-${questions.length + 1}`,
+      priority: 'Blocker',
+      linkedId: null,
+      text: pickVariant(undecidedPayment.topic, [
+        'Which payment gateway/provider should we integrate (e.g., Razorpay, Stripe, Cashfree, UPI), and do you already have merchant KYC credentials ready?',
+        'Have you picked a payment processor yet, and which payment methods (cards, UPI, wallets, COD) are required at launch?',
+      ]),
+      selected: true,
+    });
   }
 
-  // 4. Vague terms lexicon scan
-  for (const v of VAGUE_TERMS) {
-    const re = new RegExp(`\\b${v.term}\\b`, 'i');
-    const match = sourceText.match(re);
-    if (match) {
-      items.push(
-        makeItem(
-          sourceText,
-          `item-${itemIdx++}`,
-          v.category,
-          `Vague term: "${v.term}"`,
-          'Unclear',
-          'High',
-          match[0],
-          v.why,
-          usedSpans
-        )
-      );
-    }
+  const otherUndecided = undecidedTopics
+    .filter((u) => !/payment|gateway|processor/i.test(u.topic))
+    .map((u) => u.topic);
+  if (otherUndecided.length > 0) {
+    questions.push({
+      id: `q-${questions.length + 1}`,
+      priority: 'Blocker',
+      linkedId: null,
+      text: pickVariant(otherUndecided.join(','), [
+        `Since ${otherUndecided.join(', ')} aren't finalized yet, could you confirm them—or should we use temporary placeholders until you decide?`,
+        `What are the final ${otherUndecided.join(', ')} so we can structure the layout, copy, and catalog properly?`,
+      ]),
+      selected: true,
+    });
   }
 
-  // 5. Explicit Timeline
-  const dateMatch = sourceText.match(
-    /\b((?:launch date is |by |before |due )?(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:,?\s*\d{4})?|\d+\s+(?:days?|weeks?|months?)))\b/i
-  );
-  if (dateMatch) {
-    items.push(
-      makeItem(
-        sourceText,
-        `item-${itemIdx++}`,
-        'Timeline',
-        'Stated timeline / target date',
-        'Confirmed',
-        'High',
-        dateMatch[1],
-        'Explicit date or duration found in request.',
-        usedSpans
-      )
-    );
-  } else if (!items.some((i) => i.category === 'Timeline')) {
-    items.push(
-      makeItem(
-        sourceText,
-        `item-${itemIdx++}`,
-        'Timeline',
-        'Target deadline',
-        'Missing',
-        'High',
-        null,
-        'No target launch date or timeline duration mentioned.',
-        usedSpans
-      )
-    );
-  }
-
-  // 6. Content & Assets
-  const contentMatch = sourceText.match(
-    /([^.!?\n]*\b(copy|logo|content|images?|assets?|text)\b[^.!?\n]*)/i
-  );
-  if (contentMatch) {
-    const clause = contentMatch[1].trim();
-    const isUnsettled = /\b(later|not .* yet|tbd|soon|maybe|pending)\b/i.test(clause);
-    items.push(
-      makeItem(
-        sourceText,
-        `item-${itemIdx++}`,
-        'Content',
-        isUnsettled ? 'Content / assets pending' : 'Content & asset ownership',
-        isUnsettled ? 'Unclear' : 'Confirmed',
-        'Medium',
-        clause,
-        isUnsettled
-          ? 'Assets or copy are mentioned as pending or unavailable; delivery dates unclear.'
-          : 'Content/asset ownership statement detected; verify exact handoff items.',
-        usedSpans
-      )
-    );
-  } else {
-    items.push(
-      makeItem(
-        sourceText,
-        `item-${itemIdx++}`,
-        'Content',
-        'Content & asset ownership',
-        'Missing',
-        'High',
-        null,
-        'No mention of who provides copy, images, or branding assets.',
-        usedSpans
-      )
-    );
-  }
-
-  // 7. Budget
-  const budgetMatch = sourceText.match(
-    /((?:budget\s+is\s+)?(?:₹|rs\.?|\$|usd|inr|€)\s?\d[\d,]*(?:\.\d+)?(?:\s*[kK])?)/i
-  );
-  if (budgetMatch) {
-    items.push(
-      makeItem(
-        sourceText,
-        `item-${itemIdx++}`,
-        'Budget',
-        'Stated budget',
-        'Confirmed',
-        'High',
-        budgetMatch[1],
-        'Explicit currency amount found in request.',
-        usedSpans
-      )
-    );
-  } else {
-    items.push(
-      makeItem(
-        sourceText,
-        `item-${itemIdx++}`,
-        'Budget',
-        'Project budget',
-        'Missing',
-        'High',
-        null,
-        'No budget, rate, or spending ceiling is mentioned in the request.',
-        usedSpans
-      )
-    );
-  }
-
-  // 8. Definition of Done
-  const dodMatch = sourceText.match(
-    /([^.!?\n]*\b(done means|deployed to|handover|sign-?off|hosting|verified on)\b[^.!?\n]*)/i
-  );
-  if (dodMatch) {
-    items.push(
-      makeItem(
-        sourceText,
-        `item-${itemIdx++}`,
-        'DefinitionOfDone',
-        'Definition of done',
-        'Confirmed',
-        'Medium',
-        dodMatch[1].trim(),
-        'Completion or deployment expectation stated in request.',
-        usedSpans
-      )
-    );
-  } else {
-    items.push(
-      makeItem(
-        sourceText,
-        `item-${itemIdx++}`,
-        'DefinitionOfDone',
-        'Definition of done & handover',
-        'Missing',
-        'High',
-        null,
-        'No sign-off criteria, hosting responsibility, or device targets stated.',
-        usedSpans
-      )
-    );
-  }
-
-  // Generate prioritized Client Questions for unresolved items
-  const hasTimelineIssue = items.some(
-    (i) => i.category === 'Timeline' && i.status !== 'Confirmed'
-  );
-  if (hasTimelineIssue) {
+  if (items.some((i) => i.category === 'Timeline' && i.status === 'Missing')) {
     questions.push({
       id: `q-${questions.length + 1}`,
       priority: 'Blocker',
       linkedId: items.find((i) => i.category === 'Timeline')?.id ?? null,
-      text: 'What is your exact target launch date or milestone timeframe?',
+      text: pickVariant(sourceText, [
+        'What is your target go-live date or milestone schedule?',
+        'When do you need this live, and are there any fixed launch deadlines?',
+      ]),
       selected: true,
     });
   }
@@ -430,27 +1053,47 @@ export function runLocalFallback(
       id: `q-${questions.length + 1}`,
       priority: 'Blocker',
       linkedId: items.find((i) => i.category === 'Feature')?.id ?? null,
-      text: 'Which specific pages and features are required (e.g., contact form, CMS, booking, payments)?',
+      text: 'Which specific pages and functional features are essential for version 1?',
       selected: true,
     });
   }
 
-  if (items.some((i) => i.category === 'Content' && i.status !== 'Confirmed')) {
+  if (items.some((i) => i.category === 'Content' && !i.quote)) {
     questions.push({
       id: `q-${questions.length + 1}`,
       priority: 'Blocker',
       linkedId: items.find((i) => i.category === 'Content')?.id ?? null,
-      text: 'Who will provide the copy, images, and brand assets, and when will they be ready?',
+      text: pickVariant(sourceText, [
+        'Who is supplying the written copy, photos, and branding files—and when can we expect them?',
+        'Will your team hand over the images, logos, and text content, or should content creation be quoted separately?',
+      ]),
       selected: true,
     });
   }
 
-  if (items.some((i) => i.label.includes('"modern"'))) {
+  // Group visual vague words cleanly into one sharp clarifier
+  const styleVagues = matchedVagueWords.filter((w) =>
+    /modern|clean|unique|sleek|minimal|stylish|premium|luxury|professional|polished|original|bespoke/i.test(w)
+  );
+  if (styleVagues.length > 0) {
     questions.push({
       id: `q-${questions.length + 1}`,
       priority: 'Clarifier',
-      linkedId: items.find((i) => i.label.includes('"modern"'))?.id ?? null,
-      text: 'Could you share 2–3 reference sites showing the visual style you have in mind for "modern"?',
+      linkedId: null,
+      text: pickVariant(styleVagues.join(','), [
+        `For "${styleVagues.slice(0, 3).join('", "')}", could you share 2–3 reference sites showing the exact feel you want?`,
+        `Could you point to a couple of live examples that capture what you mean by ${styleVagues.slice(0, 3).join(', ')}?`,
+      ]),
+      selected: true,
+    });
+  }
+
+  if (items.some((i) => i.label.toLowerCase().includes('security') || i.label.toLowerCase().includes('unlimited'))) {
+    questions.push({
+      id: `q-${questions.length + 1}`,
+      priority: 'Clarifier',
+      linkedId: null,
+      text: 'What expected product count/traffic should we plan for at launch, and are there specific security/compliance standards required?',
       selected: true,
     });
   }
@@ -460,7 +1103,7 @@ export function runLocalFallback(
       id: `q-${questions.length + 1}`,
       priority: 'Clarifier',
       linkedId: items.find((i) => i.category === 'Budget')?.id ?? null,
-      text: 'Do you have a target budget range for this project?',
+      text: 'Do you have a target budget range in mind for this build?',
       selected: false,
     });
   }
@@ -470,7 +1113,10 @@ export function runLocalFallback(
       id: `q-${questions.length + 1}`,
       priority: 'Clarifier',
       linkedId: items.find((i) => i.category === 'DefinitionOfDone')?.id ?? null,
-      text: 'What does "done" look like (e.g., live on your domain, mobile-responsive QA, handover guide)?',
+      text: pickVariant(sourceText, [
+        'What sign-off criteria define completion (e.g., live domain setup, mobile QA, admin training)?',
+        'How will we confirm launch readiness—deployment on your domain, mobile responsiveness checks, or handover docs?',
+      ]),
       selected: true,
     });
   }
@@ -488,46 +1134,58 @@ export function runLocalFallback(
   const budget = confirmedBy('Budget');
   const dod = confirmedBy('DefinitionOfDone');
 
+  const hasConflictIn = (cat: ItemCategory) => conflicts.some((c) => c.category === cat);
+
   const briefFields: EditableBriefField[] = [
     {
       id: 'field-objective',
       label: 'Objective & Deliverable',
       value: obj.length > 0 ? obj.join('; ') : 'To be confirmed',
-      isResolved: obj.length > 0 && conflicts.length === 0,
+      isResolved: obj.length > 0 && !hasConflictIn('Deliverable'),
       provenance: 'source',
-      scopeNote: null,
+      scopeNote: hasConflictIn('Deliverable')
+        ? 'Unresolved conflict detected in deliverable / design direction.'
+        : null,
     },
     {
       id: 'field-features',
       label: 'Features & Scope',
       value: feats.length > 0 ? feats.join(', ') : 'To be confirmed',
-      isResolved: feats.length > 0,
+      isResolved: feats.length > 0 && !hasConflictIn('Feature') && !undecidedPayment,
       provenance: 'source',
-      scopeNote: null,
+      scopeNote: hasConflictIn('Feature')
+        ? 'Conflict detected between requested features / auth policy.'
+        : undecidedPayment
+          ? 'Payment provider not selected yet.'
+          : null,
     },
     {
       id: 'field-timeline',
       label: 'Target Deadline',
       value: time.length > 0 ? time.join('; ') : 'To be confirmed',
-      isResolved: time.length > 0,
+      isResolved: time.length > 0 && !hasConflictIn('Timeline'),
       provenance: 'source',
-      scopeNote: null,
+      scopeNote: hasConflictIn('Timeline')
+        ? 'Launch target conflicts with stated minimum build duration.'
+        : null,
     },
     {
       id: 'field-content',
       label: 'Content & Assets',
       value: content.length > 0 ? content.join('; ') : 'To be confirmed',
-      isResolved: content.length > 0,
+      isResolved: content.length > 0 && !hasUndecidedContent,
       provenance: 'source',
-      scopeNote: null,
+      scopeNote: hasUndecidedContent ? 'Brand / content items still unfinalized.' : null,
     },
     {
       id: 'field-budget',
       label: 'Budget / Constraints',
       value: budget.length > 0 ? budget.join('; ') : 'To be confirmed',
-      isResolved: budget.length > 0,
+      isResolved: budget.length > 0 && !hasConflictIn('Budget'),
       provenance: 'source',
-      scopeNote: null,
+      scopeNote: hasConflictIn('Budget')
+        ? 'Budget may not cover stated enterprise / AI / unlimited scope.'
+        : null,
     },
     {
       id: 'field-dod',
@@ -539,35 +1197,41 @@ export function runLocalFallback(
     },
   ];
 
-  const checklist: ChecklistItem[] = [];
-  if (conflicts.length > 0) {
-    checklist.push({
-      id: 'chk-conflict-1',
-      text: 'Resolve conflicting page-count statements with client',
-      completed: false,
-      isResolved: false,
-      provenance: 'source',
-      linkedItemId: conflicts[0].id,
-      scopeNote: null,
-    });
-  }
-  for (const item of items) {
-    if (item.status === 'Confirmed' && (item.category === 'Deliverable' || item.category === 'Feature')) {
-      checklist.push({
-        id: `chk-${checklist.length + 1}`,
-        text: item.quote ?? item.label,
+  const checklist: ChecklistItem[] = [
+    ...conflicts.map(
+      (c): ChecklistItem => ({
+        id: `chk-${c.id}`,
+        text: `Resolve conflict: ${c.summary}`,
         completed: false,
-        isResolved: true,
+        isResolved: false,
         provenance: 'source',
-        linkedItemId: item.id,
+        linkedItemId: c.id,
         scopeNote: null,
-      });
-    }
-  }
-  if (items.some((i) => i.category === 'Content' && i.status !== 'Confirmed')) {
+      })
+    ),
+    ...items
+      .filter(
+        (i) =>
+          i.status === 'Confirmed' &&
+          (i.category === 'Deliverable' || i.category === 'Feature')
+      )
+      .map(
+        (i, idx): ChecklistItem => ({
+          id: `chk-item-${idx + 1}`,
+          text: i.quote ?? i.label,
+          completed: false,
+          isResolved: true,
+          provenance: 'source',
+          linkedItemId: i.id,
+          scopeNote: null,
+        })
+      ),
+  ];
+
+  if (undecidedTopics.length > 0) {
     checklist.push({
-      id: `chk-${checklist.length + 1}`,
-      text: 'Confirm content & asset ownership and delivery dates',
+      id: `chk-undecided`,
+      text: `Confirm undecided items: ${undecidedTopics.map((u) => u.topic).join(', ')}`,
       completed: false,
       isResolved: false,
       provenance: 'source',
@@ -575,6 +1239,7 @@ export function runLocalFallback(
       scopeNote: null,
     });
   }
+
   if (checklist.length === 0) {
     checklist.push({
       id: 'chk-empty',
