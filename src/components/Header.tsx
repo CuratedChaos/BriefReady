@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   Cpu,
-  FileCheck2,
   Info,
   Moon,
   Sun,
@@ -31,9 +30,7 @@ export function Header({
     <header className="sticky top-0 z-20 border-b border-slate-200/90 bg-white/90 shadow-[0_1px_3px_rgba(15,23,42,0.04)] backdrop-blur-md transition-colors duration-300 dark:border-[#1E2D3D]/90 dark:bg-[#0B1219]/75 dark:shadow-none">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#0F172A] to-[#0369A1] text-white shadow-sm dark:border dark:border-cyan-400/30 dark:from-[#0F273B] dark:to-[#1A1B36] dark:text-cyan-400">
-            <FileCheck2 className="h-5 w-5" aria-hidden="true" />
-          </div>
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-300/80 bg-[#030D1B] shadow-sm dark:border-cyan-400/30"><img src="/logo-mark.png" alt="BriefReady logo" className="h-full w-full object-cover" /></div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="font-mono text-lg font-bold tracking-tight text-[#0F172A] dark:text-cyan-400">

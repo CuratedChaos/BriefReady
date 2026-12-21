@@ -1,3 +1,5 @@
+<p align="center"><img src="./public/logo.jpg" alt="BriefReady Logo" width="260" /></p>
+
 # BriefReady
 
 **No Evidence, No Fact.**  
