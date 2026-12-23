@@ -61,6 +61,12 @@ const REVISION_RE =
 const SUBSET_RE = /\b(of which|out of those|including|specifically)\b/i;
 const CONTRAST_SPLIT_RE = /\b(?:but|however|yet|although|while|whereas)\b/i;
 
+const NEGATED_PREFIX_RE =
+  /\b(?:no|without|don'?t\s+(?:need|want|include)|do\s+not\s+(?:need|want|include)|skip|drop|exclude|avoid|not\s+(?:using|adding|including)|neither|nor)\s+(?:a\s+|an\s+|the\s+|any\s+)?$/i;
+
+const UNSETTLED_CLAUSE_RE =
+  /\b(?:haven'?t|have\s+not|not(?:\s+yet)?|yet\s+to|still\s+(?:deciding|finalizing|picking|choosing|figuring\s+out)|tbd|to\s+be\s+(?:decided|determined|confirmed)|pending|undecided|later|not\s+(?:sure|ready|available)|no\s+(?:copy|logo|content|images?|photos?|assets?|sign[- ]?off|acceptance\s+criteria))\b/i;
+
 function pickVariant(seed: string, variants: string[]): string {
   let hash = 0;
   for (let i = 0; i < seed.length; i++) {
@@ -105,7 +111,10 @@ function splitSentences(source: string): TextSpan[] {
     const isLineBreak = ch === '\n' || ch === '\r';
     const isHardEnd = ch === '!' || ch === '?' || ch === ';';
     let isPeriodEnd = false;
-    if (ch === '.' && (next === ' ' || next === '\n' || next === '\r' || next === '\t' || next === '')) {
+    if (
+      ch === '.' &&
+      (next === ' ' || next === '\n' || next === '\r' || next === '\t' || next === '')
+    ) {
       const before = source.slice(Math.max(0, i - 6), i);
       isPeriodEnd = !abbrevRe.test(before);
     }
@@ -145,29 +154,61 @@ function splitContrastHalves(span: TextSpan): [TextSpan, TextSpan] | null {
   ];
 }
 
+function findRegexSpan(span: TextSpan, re: RegExp): TextSpan | null {
+  const flags = re.flags.replace('g', '');
+  const singleRe = new RegExp(re.source, flags);
+  const m = singleRe.exec(span.text);
+  if (!m || m.index === undefined) return null;
+  return {
+    text: m[0],
+    start: span.start + m.index,
+    end: span.start + m.index + m[0].length,
+  };
+}
+
+function isNegatedBefore(text: string, matchStart: number): boolean {
+  const before = text.slice(Math.max(0, matchStart - 28), matchStart);
+  return NEGATED_PREFIX_RE.test(before);
+}
+
 function parseListTopics(rawList: string): string[] {
   const cleaned = rawList
+    .replace(/,\s*(?:so|and\s+will|which\s+means|please)\b.*$/i, '')
     .replace(/[.!?;:]+$/, '')
     .replace(/\b(?:yet|still|so far|right now|at the moment|for now|later)\b/gi, '')
     .trim();
   if (!cleaned) return [];
   return cleaned
     .split(/\s*(?:,|\/|\band\b|\bor\b)\s*/i)
-    .map((p) => p.replace(/^(?:the|my|our|a|an|which|final|exact)\s+/i, '').replace(/\s+to use$/i, '').trim())
+    .map((p) =>
+      p
+        .replace(/^(?:the|my|our|a|an|which|final|exact)\s+/i, '')
+        .replace(/\s+to use$/i, '')
+        .trim()
+    )
     .filter((p) => p.length >= 3 && p.length <= 45);
 }
 
 function inferCategory(topic: string): ItemCategory {
   const t = topic.toLowerCase();
   if (/\b(budget|cost|price|pricing|rate|fee|spend)\b/.test(t)) return 'Budget';
-  if (/\b(deadline|launch|date|timeline|schedule|milestone|release)\b/.test(t)) return 'Timeline';
-  if (/\b(brand|name|logo|tagline|copy|content|image|photo|video|asset|font|color|colour|palette|text|description)\b/.test(t)) {
+  if (/\b(deadline|launch|date|timeline|schedule|milestone|release)\b/.test(t))
+    return 'Timeline';
+  if (
+    /\b(brand|name|logo|tagline|copy|content|image|photo|video|asset|font|color|colour|palette|text|description)\b/.test(
+      t
+    )
+  ) {
     return 'Content';
   }
   if (/\b(done|sign[- ]?off|handover|hosting|acceptance|criteria|qa|testing)\b/.test(t)) {
     return 'DefinitionOfDone';
   }
-  if (/\b(payment|gateway|provider|processor|auth|login|api|cms|crm|email|shipping|courier|stack|platform|database|feature|integration|audience|categor)\b/.test(t)) {
+  if (
+    /\b(payment|gateway|provider|processor|auth|login|api|cms|crm|email|shipping|courier|stack|platform|database|feature|integration|audience|categor)\b/.test(
+      t
+    )
+  ) {
     return 'Feature';
   }
   return 'Deliverable';
@@ -205,7 +246,8 @@ const VAGUE_RULES: VagueRule[] = [
   },
   {
     key: 'unique',
-    pattern: /\b(?:unique|one[- ]of[- ]a[- ]kind|bespoke|distinctive|original(?:\s+design|\s+concept)?)\b/i,
+    pattern:
+      /\b(?:unique|one[- ]of[- ]a[- ]kind|bespoke|distinctive|original(?:\s+design|\s+concept)?)\b/i,
     category: 'Deliverable',
     reasons: [
       'Unmeasurable originality goal; clarify which elements must stand out from competitors.',
@@ -214,7 +256,8 @@ const VAGUE_RULES: VagueRule[] = [
   },
   {
     key: 'sleek',
-    pattern: /\b(?:sleek|minimal(?:ist)?|stylish|trendy|polished|stunning|eye[- ]catching|premium|luxury|high[- ]end|world[- ]class|professional|attractive|cutting[- ]edge|innovative)\b/i,
+    pattern:
+      /\b(?:sleek|minimal(?:ist)?|stylish|trendy|polished|stunning|eye[- ]catching|premium|luxury|high[- ]end|world[- ]class|professional|attractive|cutting[- ]edge|innovative)\b/i,
     category: 'Deliverable',
     reasons: [
       'Aesthetic adjective without measurable criteria; attach visual benchmarks.',
@@ -223,7 +266,8 @@ const VAGUE_RULES: VagueRule[] = [
   },
   {
     key: 'enterprise-security',
-    pattern: /\b(?:enterprise[- ](?:level|grade)|bank[- ]grade|military[- ]grade|bulletproof|unhackable)(?:\s+(?:security|infrastructure|protection|compliance))?\b/i,
+    pattern:
+      /\b(?:enterprise[- ](?:level|grade)|bank[- ]grade|military[- ]grade|bulletproof|unhackable)(?:\s+(?:security|infrastructure|protection|compliance))?\b/i,
     category: 'Feature',
     reasons: [
       'No specific security standard named (e.g., OWASP, SSO, encryption, SOC 2, or PCI-DSS).',
@@ -232,7 +276,8 @@ const VAGUE_RULES: VagueRule[] = [
   },
   {
     key: 'unlimited',
-    pattern: /\b(?:unlimited|infinite)(?:\s+(?:product\s+listings?|products?|listings?|users?|storage|scale|traffic|bandwidth))?\b/i,
+    pattern:
+      /\b(?:unlimited|infinite)(?:\s+(?:product\s+listings?|products?|listings?|users?|storage|scale|traffic|bandwidth))?\b/i,
     category: 'Feature',
     reasons: [
       'No realistic peak volume defined; hosting, search, and DB architecture depend on expected scale.',
@@ -241,7 +286,8 @@ const VAGUE_RULES: VagueRule[] = [
   },
   {
     key: 'scalable',
-    pattern: /\b(?:scalable|robust|high[- ]performance|future[- ]proof|blazing\s+fast|lightning\s+fast|zero\s+downtime)\b/i,
+    pattern:
+      /\b(?:scalable|robust|high[- ]performance|future[- ]proof|blazing\s+fast|lightning\s+fast|zero\s+downtime)\b/i,
     category: 'Feature',
     reasons: [
       'Lacks numeric targets (concurrent users, response time, uptime SLA, or traffic forecast).',
@@ -268,7 +314,8 @@ const VAGUE_RULES: VagueRule[] = [
   },
   {
     key: 'urgency',
-    pattern: /\b(?:quickly|asap|soon|urgent(?:ly)?|immediately|right\s+away|straight\s+away|rush|short\s+notice)\b/i,
+    pattern:
+      /\b(?:quickly|asap|soon|urgent(?:ly)?|immediately|right\s+away|straight\s+away|rush|short\s+notice)\b/i,
     category: 'Timeline',
     reasons: [
       'Urgent wording without confirmed milestone dates or phased delivery priorities.',
@@ -287,19 +334,46 @@ const ORIGINALITY_RE =
   /\b(?:unique|original|one[- ]of[- ]a[- ]kind|bespoke|distinctive|completely\s+new|stand\s+out|fresh\s+concept|custom[- ]designed|brand[- ]new\s+look|different\s+from\s+(?:everyone|others|competitors))\b/i;
 
 const CLONE_RE =
-  /\b(?:look\s+(?:just\s+|exactly\s+)?like|exact(?:ly)?\s+(?:copy|clone|replica|same\s+as|like)|identical\s+to|carbon\s+copy\s+of|clone\s+of|copy\s+(?:of|from)|replicate|mirror\s+(?:the\s+)?(?:design|layout|look)|just\s+like\s+[A-Z][\w.]+|same\s+design\s+as|rip\s*off\s+of)\b/i;
+  /\b(?:look\s+(?:just\s+|exactly\s+)?like|exact(?:ly)?\s+(?:copy|clone|replica|same\s+as|like)|identical\s+to|carbon\s+copy\s+of|clone\s+of|copy\s+(?:of|from)|replicate|mirror\s+(?:the\s+)?(?:design|layout|look)|same\s+design\s+as|rip\s*off\s+of)\b/i;
+
+// Case-sensitive proper-noun check so "just like this/that/a" never triggers.
+const CLONE_PROPER_RE =
+  /\bjust\s+like\s+(?!(?:This|That|These|Those|The|It|Mine|Ours|Yours)\b)[A-Z][\w.]+/;
+
+function matchesClone(text: string): boolean {
+  return CLONE_RE.test(text) || CLONE_PROPER_RE.test(text);
+}
+
+function findCloneSpan(span: TextSpan): TextSpan | null {
+  return findRegexSpan(span, CLONE_RE) ?? findRegexSpan(span, CLONE_PROPER_RE);
+}
 
 const STATIC_SITE_RE =
   /\b(?:no\s+backend|no\s+database|static\s+(?:site|website|html|pages?)|no\s+server|frontend[- ]only|pure\s+html)\b/i;
 
 const DYNAMIC_FEAT_RE =
-  /\b(?:user\s+(?:accounts?|login|auth(?:entication)?)|order\s+tracking|payment\s+(?:integration|gateway|processing)|checkout|database|admin\s+(?:panel|dashboard)|inventory\s+management|ai\s+recommendations?|real[- ]time\s+sync|cms)\b/i;
+  /\b(?:user\s+(?:accounts?|login|auth(?:entication)?)|order\s+tracking|payment\s+(?:integration|gateway|processing)|checkout|database|admin\s+(?:panel|dashboard)|inventory\s+management|ai\s+recommendations?|real[- ]time\s+sync|cms)\b/gi;
 
 const HEAVY_SCOPE_RE =
   /\b(?:enterprise[- ](?:level|grade)|ai\s+(?:recommendations?|chatbot|engine|personalization|model|assistant)|unlimited\s+(?:products?|product\s+listings?|users?|scale|traffic|listings?)|amazon[- ]?(?:like|scale|clone)|multi[- ]?vendor|marketplace|real[- ]time\s+tracking|payment\s+integration|mobile\s+apps?\s+for\s+(?:ios|android)|custom\s+erp|hipaa|soc\s*2|pci[- ]dss|bank[- ]grade)\b/gi;
 
 const RUSH_NO_Q_RE =
   /\b(?:without\s+asking\s+(?:too\s+many\s+|any\s+)?questions|don'?t\s+ask\s+(?:too\s+many\s+|any\s+)?questions|skip\s+(?:the\s+)?questions|start\s+(?:immediately|right\s+away|now)\s+without)\b/i;
+
+function findUnnegatedDynamicSpan(span: TextSpan): TextSpan | null {
+  const re = new RegExp(DYNAMIC_FEAT_RE.source, 'gi');
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(span.text)) !== null) {
+    if (!isNegatedBefore(span.text, m.index)) {
+      return {
+        text: m[0],
+        start: span.start + m.index,
+        end: span.start + m.index + m[0].length,
+      };
+    }
+  }
+  return null;
+}
 
 interface ParsedDateHit {
   span: TextSpan;
@@ -314,14 +388,24 @@ function extractTargetLaunchDates(sentences: TextSpan[]): ParsedDateHit[] {
   const results: ParsedDateHit[] = [];
 
   for (const s of sentences) {
-    // Skip asset handoff sentences ("provides copy by Jan 5")
-    if (/\b(?:provid(?:e|es|ing)|send|supply|share|deliver(?:s)?\s+(?:the\s+)?(?:copy|logo|assets?|images?))\b/i.test(s.text) &&
-        !/\b(?:launch|go\s+live|release|deploy|site\s+live|website\s+must\s+launch|due|finish)\b/i.test(s.text)) {
+    if (
+      /\b(?:provid(?:e|es|ing)|send|supply|share|deliver(?:s)?\s+(?:the\s+)?(?:copy|logo|assets?|images?))\b/i.test(
+        s.text
+      ) &&
+      !/\b(?:launch|go\s+live|release|deploy|site\s+live|website\s+must\s+launch|due|finish)\b/i.test(
+        s.text
+      )
+    ) {
       continue;
     }
 
-    const relMatch = s.text.match(/\b(?:within|in|by)\s+(\d+|one|two|three|four|five|six|seven|ten|fourteen)\s+(days?|weeks?)\b/i);
-    if (relMatch && /\b(?:launch|live|ready|done|due|deliver|finish|deadline|complete)\b/i.test(s.text)) {
+    const relMatch = s.text.match(
+      /\b(?:within|in|by)\s+(\d+|one|two|three|four|five|six|seven|ten|fourteen)\s+(days?|weeks?)\b/i
+    );
+    if (
+      relMatch &&
+      /\b(?:launch|live|ready|done|due|deliver|finish|deadline|complete)\b/i.test(s.text)
+    ) {
       const q = parseQty(relMatch[1]);
       if (q !== null) {
         results.push({
@@ -333,16 +417,17 @@ function extractTargetLaunchDates(sentences: TextSpan[]): ParsedDateHit[] {
       }
     }
 
-    if (/\b(?:tomorrow)\b/i.test(s.text) && /\b(?:launch|live|ready|due|deliver|deadline)\b/i.test(s.text)) {
+    if (
+      /\b(?:tomorrow)\b/i.test(s.text) &&
+      /\b(?:launch|live|ready|due|deliver|deadline)\b/i.test(s.text)
+    ) {
       results.push({ span: s, daysFromToday: 1, label: 'tomorrow' });
       continue;
     }
 
-    // Month Day [Year]
     const mdy = s.text.match(
       /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?\b/i
     );
-    // Day Month [Year]
     const dmy = !mdy
       ? s.text.match(
           /\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:,?\s*(\d{4}))?\b/i
@@ -352,7 +437,9 @@ function extractTargetLaunchDates(sentences: TextSpan[]): ParsedDateHit[] {
     if (mdy || dmy) {
       const monthName = (mdy ? mdy[1] : dmy![2]).toLowerCase();
       const dayNum = Number(mdy ? mdy[2] : dmy![1]);
-      const explicitYear = (mdy ? mdy[3] : dmy![3]) ? Number(mdy ? mdy[3] : dmy![3]) : null;
+      const explicitYear = (mdy ? mdy[3] : dmy![3])
+        ? Number(mdy ? mdy[3] : dmy![3])
+        : null;
       const monthIdx = MONTHS[monthName];
       if (monthIdx === undefined || dayNum < 1 || dayNum > 31) continue;
 
@@ -399,7 +486,67 @@ function extractMinimumDurations(sentences: TextSpan[]): ParsedDurationHit[] {
   return results;
 }
 
-function parseBudget(source: string): { quote: string; approxInr: number; hasCurrency: boolean; isApprox: boolean } | null { const currRe = /\u20B9|\brs\.?(?=\s|\d)|\binr\b|\brupees?\b|\$|\busd\b|\bdollars?\b|\u20AC|\beur\b|\beuros?\b|\u00A3|\bgbp\b|\bpounds?\b/i; const withCurr = source.match(/((?:(?:max(?:imum)?\s+)?(?:budget|spend(?:ing)?|cost|price|funding|cap)(?:\s*[:=\-]\s*|\s+(?:(?:is|are|was|will\s+be|should\s+be|of|cap(?:\s+is)?)\s+)?(?:(?:around|about|roughly|approx\.?|approximately|under|below|within|between|up\s+to|upto|at\s+most|max(?:imum)?)\s+)?))?(?:\u20B9|\brs\.?(?=\s|\d)|\binr\b|\$|\busd\b|\u20AC|\beur\b|\u00A3|\bgbp\b)\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:k|lakh|lakhs|cr|crore))?(?:\s*(?:to|-|\u2013|\u2014|and)\s*(?:\u20B9|\brs\.?(?=\s|\d)|\binr\b|\$|\busd\b|\u20AC|\beur\b|\u00A3|\bgbp\b)?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:k|lakh|lakhs|cr|crore))?)?(?:\s*(?:max|maximum|only|total)\b)?)/i); const withKw = source.match(/((?:max(?:imum)?\s+)?(?:budget|spend(?:ing)?|cost|price|funding|pay(?:ing)?|cap)(?:\s*[:=\-]\s*|\s+(?:(?:is|are|was|will\s+be|should\s+be|of|cap(?:\s+is)?)\s+)?(?:(?:around|about|roughly|approx\.?|approximately|under|below|within|between|up\s+to|upto|at\s+most|max(?:imum)?)\s+)?)\d[\d,]*(?:\.\d+)?(?:\s*(?:k|lakh|lakhs|cr|crore))?(?:\s*(?:to|-|\u2013|\u2014|and)\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:k|lakh|lakhs|cr|crore))?)?(?!\s*(?:products?|items?|pages?|days?|weeks?|months?|hours?|users?|screens?|sections?)\b)(?:\s+(?:rupees?|inr|rs\.?|usd|dollars?|eur|euros?|gbp|pounds?)\b)?(?:\s*(?:max|maximum|only|total)\b)?)/i); const match = withCurr ?? withKw; if (!match) return null; const raw = match[1].trim(); const nums = Array.from(raw.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(k|lakh|lakhs|cr|crore)?/gi)); const last = nums[nums.length - 1]; let value = last ? parseFloat(last[1].replace(/,/g, '')) : 0; const unit = last?.[2]?.toLowerCase() ?? ''; if (unit === 'k') value *= 1000; else if (unit === 'lakh' || unit === 'lakhs') value *= 100000; else if (unit === 'cr' || unit === 'crore') value *= 10000000; const hasCurrency = currRe.test(raw); const isApprox = /\b(?:around|about|roughly|approx\.?|approximately|maybe|estimated?)\b/i.test(raw); let approxInr = 0; if (hasCurrency) { approxInr = value; if (/\$|\busd\b|\bdollars?\b/i.test(raw)) approxInr = value * 84; else if (/\u20AC|\beur\b|\beuros?\b/i.test(raw)) approxInr = value * 91; else if (/\u00A3|\bgbp\b|\bpounds?\b/i.test(raw)) approxInr = value * 106; } return { quote: raw, approxInr, hasCurrency, isApprox }; }
+interface BudgetInfo {
+  quote: string;
+  approxInr: number;
+  hasCurrency: boolean;
+  isApprox: boolean;
+}
+
+function parseBudget(source: string): BudgetInfo | null {
+  const currRe =
+    /\u20B9|\brs\.?(?=\s|\d)|\binr\b|\brupees?\b|\$|\busd\b|\bdollars?\b|\u20AC|\beur\b|\beuros?\b|\u00A3|\bgbp\b|\bpounds?\b/i;
+  const approxPrefix =
+    '(?:(?:around|about|roughly|approx\\.?|approximately|under|below|within|between|up\\s+to|upto|at\\s+most|max(?:imum)?)\\s+|~\\s*)';
+  const kwPrefix = `(?:(?:max(?:imum)?\\s+)?(?:budget|spend(?:ing)?|cost|price|funding|pay(?:ing)?|cap)(?:\\s*[:=\\-]\\s*|\\s+(?:(?:is|are|was|will\\s+be|should\\s+be|of|cap(?:\\s+is)?)\\s+)?${approxPrefix}?))`;
+  const currToken =
+    '(?:\\u20B9|\\brs\\.?(?=\\s|\\d)|\\binr\\b|\\$|\\busd\\b|\\u20AC|\\beur\\b|\\u00A3|\\bgbp\\b)';
+  const amount = '\\d[\\d,]*(?:\\.\\d+)?(?:\\s*(?:k|lakh|lakhs|cr|crore))?';
+  const rangeTail = `(?:\\s*(?:to|-|\\u2013|\\u2014|and)\\s*${currToken}?\\s*${amount})?`;
+  const capSuffix = '(?:\\s*(?:max|maximum|only|total)\\b)?';
+
+  const withCurr = source.match(
+    new RegExp(
+      `((?:${kwPrefix}|${approxPrefix})?${currToken}\\s*${amount}${rangeTail}${capSuffix})`,
+      'i'
+    )
+  );
+  const withKw = source.match(
+    new RegExp(
+      `(${kwPrefix}${amount}${rangeTail}(?!\\s*(?:products?|items?|pages?|days?|weeks?|months?|hours?|users?|screens?|sections?)\\b)(?:\\s+(?:rupees?|inr|rs\\.?|usd|dollars?|eur|euros?|gbp|pounds?)\\b)?${capSuffix})`,
+      'i'
+    )
+  );
+
+  const match = withCurr ?? withKw;
+  if (!match) return null;
+
+  const raw = match[1].trim();
+  const nums = Array.from(
+    raw.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(k|lakh|lakhs|cr|crore)?/gi)
+  );
+  const last = nums[nums.length - 1];
+  let value = last ? parseFloat(last[1].replace(/,/g, '')) : 0;
+  const unit = last?.[2]?.toLowerCase() ?? '';
+  if (unit === 'k') value *= 1000;
+  else if (unit === 'lakh' || unit === 'lakhs') value *= 100000;
+  else if (unit === 'cr' || unit === 'crore') value *= 10000000;
+
+  const hasCurrency = currRe.test(raw);
+  const isApprox =
+    /~|\b(?:around|about|roughly|approx\.?|approximately|maybe|estimated?)\b/i.test(raw);
+
+  // Rough FX conversion solely for low-budget vs. heavy-scope conflict heuristic.
+  let approxInr = 0;
+  if (hasCurrency) {
+    approxInr = value;
+    if (/\$|\busd\b|\bdollars?\b/i.test(raw)) approxInr = value * 84;
+    else if (/\u20AC|\beur\b|\beuros?\b/i.test(raw)) approxInr = value * 91;
+    else if (/\u00A3|\bgbp\b|\bpounds?\b/i.test(raw)) approxInr = value * 106;
+  }
+
+  return { quote: raw, approxInr, hasCurrency, isApprox };
+}
 
 function makeItem(
   sourceText: string,
@@ -452,7 +599,7 @@ function makeItem(
     category,
     label,
     status,
-    confidence: resolved.ambiguous ? 'Medium' : confidence,
+    confidence: resolved.ambiguous && confidence === 'High' ? 'Medium' : confidence,
     provenance: 'source',
     quote: sourceText.slice(resolved.startOffset, resolved.endOffset),
     contextBefore: null,
@@ -546,14 +693,22 @@ export function runLocalFallback(
     );
   }
 
-  // 2. Explicit Features (broad synonyms)
+  // 2. Explicit Features (skip features inside deferred/undecided or negated clauses)
   const featRegex =
     /\b(contact\s+form|payment\s+(?:integration|gateway|processing)|checkout|login|sign[- ]?in|authentication|user\s+accounts?|product\s+listings?|product\s+catalog|ai\s+recommendations?|order\s+tracking|inventory\s+management|admin\s+(?:panel|dashboard)|cms|blog|booking|search|mobile[- ]responsive(?:\s+layout)?|dark\s+mode|analytics|enterprise[- ](?:level|grade)\s+security)\b/gi;
   const seenFeats = new Set<string>();
   for (const fm of Array.from(sourceText.matchAll(featRegex))) {
+    const startIdx = fm.index ?? 0;
+    const endIdx = startIdx + fm[0].length;
+    const clause = getContainingClause(sourceText, startIdx, endIdx);
+    if (isNegatedBefore(sourceText, startIdx) || UNSETTLED_CLAUSE_RE.test(clause)) {
+      continue;
+    }
+
     const key = fm[1].toLowerCase().replace(/\s+/g, ' ');
     if (seenFeats.has(key)) continue;
     seenFeats.add(key);
+
     const isVagueFeat = /enterprise[- ]|ai\s+recommendation/i.test(key);
     items.push(
       makeItem(
@@ -567,21 +722,6 @@ export function runLocalFallback(
         isVagueFeat
           ? 'Mentioned as a requirement, but exact behavior, standard, or scope is undefined.'
           : 'Functional feature explicitly named in the request.',
-        usedSpans
-      )
-    );
-  }
-  if (seenFeats.size === 0) {
-    items.push(
-      makeItem(
-        sourceText,
-        `item-${itemIdx++}`,
-        'Feature',
-        'Specific features & pages',
-        'Missing',
-        'High',
-        null,
-        'No concrete functional features or page breakdown were listed.',
         usedSpans
       )
     );
@@ -604,7 +744,6 @@ export function runLocalFallback(
       for (const topic of parsed) {
         const key = topic.toLowerCase();
         if (seenTopics.has(key)) continue;
-        // Skip generic pronoun fragments
         if (/^(it|that|this|them|all|more|details|things|something)$/.test(key)) continue;
         seenTopics.add(key);
         const cat = inferCategory(topic);
@@ -628,6 +767,25 @@ export function runLocalFallback(
       }
       break;
     }
+  }
+
+  const hasUndecidedIn = (cat: ItemCategory) =>
+    undecidedTopics.some((u) => u.category === cat);
+
+  if (seenFeats.size === 0 && !hasUndecidedIn('Feature')) {
+    items.push(
+      makeItem(
+        sourceText,
+        `item-${itemIdx++}`,
+        'Feature',
+        'Specific features & pages',
+        'Missing',
+        'High',
+        null,
+        'No concrete functional features or page breakdown were listed.',
+        usedSpans
+      )
+    );
   }
 
   // 4. Vague Terms Scan (multi-synonym)
@@ -703,17 +861,15 @@ export function runLocalFallback(
     );
   }
 
-  // 6. Content & Assets (skip duplicate if already captured in undecidedTopics)
-  const hasUndecidedContent = undecidedTopics.some((u) => u.category === 'Content');
+  // 6. Content & Assets
+  const hasUndecidedContent = hasUndecidedIn('Content');
   const contentSentence = sentences.find(
     (s) =>
       /\b(copy|logo|content|images?|photos?|assets?|brand\s+guidelines?)\b/i.test(s.text) &&
       !undecidedTopics.some((u) => u.sentence.start === s.start)
   );
   if (contentSentence) {
-    const isUnsettled = /\b(later|not\s+.*\s+yet|tbd|soon|maybe|pending|haven'?t|undecided)\b/i.test(
-      contentSentence.text
-    );
+    const isUnsettled = UNSETTLED_CLAUSE_RE.test(contentSentence.text);
     items.push(
       makeItem(
         sourceText,
@@ -724,7 +880,7 @@ export function runLocalFallback(
         'Medium',
         contentSentence.text,
         isUnsettled
-          ? 'Assets are mentioned as pending or delayed without a firm handoff date.'
+          ? 'Assets are mentioned as pending or unavailable without a firm handoff date.'
           : 'Asset ownership is stated; confirm final delivery format and checklist.',
         usedSpans
       )
@@ -747,7 +903,39 @@ export function runLocalFallback(
 
   // 7. Budget
   const budgetInfo = parseBudget(sourceText);
-  if (budgetInfo && budgetInfo.hasCurrency && !budgetInfo.isApprox) { items.push(makeItem(sourceText, `item-${itemIdx++}`, 'Budget', `Budget cap: ${budgetInfo.quote}`, 'Confirmed', 'High', budgetInfo.quote, 'Explicit spending limit found in the request.', usedSpans)); } else if (budgetInfo) { items.push(makeItem(sourceText, `item-${itemIdx++}`, 'Budget', budgetInfo.hasCurrency ? `Budget estimate: ${budgetInfo.quote}` : `Budget stated (currency missing): ${budgetInfo.quote}`, 'Unclear', 'High', budgetInfo.quote, budgetInfo.hasCurrency ? 'Budget is phrased as an estimate; confirm whether the upper figure is a hard cap.' : 'Budget range or figure is stated without a currency (e.g., INR/Rs, USD/$).', usedSpans)); } else {
+  if (budgetInfo && budgetInfo.hasCurrency && !budgetInfo.isApprox) {
+    items.push(
+      makeItem(
+        sourceText,
+        `item-${itemIdx++}`,
+        'Budget',
+        `Budget cap: ${budgetInfo.quote}`,
+        'Confirmed',
+        'High',
+        budgetInfo.quote,
+        'Explicit spending limit found in the request.',
+        usedSpans
+      )
+    );
+  } else if (budgetInfo) {
+    items.push(
+      makeItem(
+        sourceText,
+        `item-${itemIdx++}`,
+        'Budget',
+        budgetInfo.hasCurrency
+          ? `Budget estimate: ${budgetInfo.quote}`
+          : `Budget stated (currency missing): ${budgetInfo.quote}`,
+        'Unclear',
+        'High',
+        budgetInfo.quote,
+        budgetInfo.hasCurrency
+          ? 'Budget is phrased as an estimate; confirm whether the upper figure is a hard cap.'
+          : 'Budget range or figure is stated without a currency (e.g., INR/Rs, USD/$).',
+        usedSpans
+      )
+    );
+  } else if (!hasUndecidedIn('Budget')) {
     items.push(
       makeItem(
         sourceText,
@@ -764,10 +952,11 @@ export function runLocalFallback(
   }
 
   // 8. Definition of Done
-  const dodSentence = sentences.find((s) =>
-    /\b(done\s+means|deployed\s+to|handover|sign[- ]?off|verified\s+on|acceptance\s+criteria)\b/i.test(
-      s.text
-    )
+  const dodSentence = sentences.find(
+    (s) =>
+      /\b(done\s+means|deployed\s+to|handover|sign[- ]?off|verified\s+on|acceptance\s+criteria)\b/i.test(
+        s.text
+      ) && !UNSETTLED_CLAUSE_RE.test(s.text)
   );
   if (dodSentence) {
     items.push(
@@ -783,7 +972,7 @@ export function runLocalFallback(
         usedSpans
       )
     );
-  } else {
+  } else if (!hasUndecidedIn('DefinitionOfDone')) {
     items.push(
       makeItem(
         sourceText,
@@ -835,10 +1024,39 @@ export function runLocalFallback(
     );
   }
 
-  // Conflict B: Guest checkout / No account vs Mandatory login
-  const guestSpan = sentences.find((s) => GUEST_ACCESS_RE.test(s.text) && !REVISION_RE.test(s.text));
-  const loginSpan = sentences.find((s) => MANDATORY_LOGIN_RE.test(s.text) && !REVISION_RE.test(s.text));
-  if (guestSpan && loginSpan && guestSpan.start !== loginSpan.start) {
+  // Conflict B: Guest checkout / No account vs Mandatory login (same- or cross-sentence)
+  let guestSpan: TextSpan | null = null;
+  let loginSpan: TextSpan | null = null;
+  for (const s of sentences) {
+    if (REVISION_RE.test(s.text)) continue;
+    const hasGuest = GUEST_ACCESS_RE.test(s.text);
+    const hasLogin = MANDATORY_LOGIN_RE.test(s.text);
+    if (hasGuest && hasLogin) {
+      const halves = splitContrastHalves(s);
+      if (halves && GUEST_ACCESS_RE.test(halves[0].text) && MANDATORY_LOGIN_RE.test(halves[1].text)) {
+        guestSpan = halves[0];
+        loginSpan = halves[1];
+      } else if (
+        halves &&
+        MANDATORY_LOGIN_RE.test(halves[0].text) &&
+        GUEST_ACCESS_RE.test(halves[1].text)
+      ) {
+        loginSpan = halves[0];
+        guestSpan = halves[1];
+      } else {
+        guestSpan = findRegexSpan(s, GUEST_ACCESS_RE);
+        loginSpan = findRegexSpan(s, MANDATORY_LOGIN_RE);
+      }
+      break;
+    }
+    if (!guestSpan && hasGuest) guestSpan = s;
+    if (!loginSpan && hasLogin) loginSpan = s;
+  }
+  if (
+    guestSpan &&
+    loginSpan &&
+    !(guestSpan.start === loginSpan.start && guestSpan.end === loginSpan.end)
+  ) {
     pushConflict(
       'Feature',
       'Guest checkout / no-account ordering conflicts with mandatory login before purchase.',
@@ -857,25 +1075,29 @@ export function runLocalFallback(
   for (const s of sentences) {
     if (REVISION_RE.test(s.text)) continue;
     const hasOrig = ORIGINALITY_RE.test(s.text);
-    const hasClone = CLONE_RE.test(s.text);
+    const hasClone = matchesClone(s.text);
     if (hasOrig && hasClone) {
       const halves = splitContrastHalves(s);
-      if (halves && ORIGINALITY_RE.test(halves[0].text) && CLONE_RE.test(halves[1].text)) {
+      if (halves && ORIGINALITY_RE.test(halves[0].text) && matchesClone(halves[1].text)) {
         origSpan = halves[0];
         cloneSpan = halves[1];
-      } else if (halves && CLONE_RE.test(halves[0].text) && ORIGINALITY_RE.test(halves[1].text)) {
+      } else if (halves && matchesClone(halves[0].text) && ORIGINALITY_RE.test(halves[1].text)) {
         cloneSpan = halves[0];
         origSpan = halves[1];
       } else {
-        origSpan = s;
-        cloneSpan = s;
+        origSpan = findRegexSpan(s, ORIGINALITY_RE);
+        cloneSpan = findCloneSpan(s);
       }
       break;
     }
     if (!origSpan && hasOrig) origSpan = s;
     if (!cloneSpan && hasClone) cloneSpan = s;
   }
-  if (origSpan && cloneSpan && (origSpan.start !== cloneSpan.start || (ORIGINALITY_RE.test(origSpan.text) && CLONE_RE.test(cloneSpan.text)))) {
+  if (
+    origSpan &&
+    cloneSpan &&
+    !(origSpan.start === cloneSpan.start && origSpan.end === cloneSpan.end)
+  ) {
     pushConflict(
       'Deliverable',
       'Request asks for a unique/original design while also requiring an exact clone or identical look.',
@@ -893,6 +1115,10 @@ export function runLocalFallback(
     const earliestLaunch = [...launchDates].sort((a, b) => a.daysFromToday - b.daysFromToday)[0];
     const longestMin = [...minDurations].sort((a, b) => b.days - a.days)[0];
     if (earliestLaunch.daysFromToday < longestMin.days) {
+      const timeRemainingPhrase =
+        earliestLaunch.daysFromToday >= 0
+          ? `leaves ~${earliestLaunch.daysFromToday} day(s)`
+          : 'appears to have already passed';
       const gapNote =
         earliestLaunch.daysFromToday >= 0
           ? `${earliestLaunch.daysFromToday} day(s) left`
@@ -903,19 +1129,46 @@ export function runLocalFallback(
         earliestLaunch.span,
         longestMin.span,
         pickVariant(`${earliestLaunch.label}-${longestMin.label}`, [
-          `Your target launch (${earliestLaunch.label}) leaves ~${Math.max(0, earliestLaunch.daysFromToday)} day(s), which conflicts with the ${longestMin.label} minimum build time — should we push the launch date or ship a smaller MVP first?`,
+          `Your target launch (${earliestLaunch.label}) ${timeRemainingPhrase}, which conflicts with the ${longestMin.label} minimum build time — should we push the launch date or ship a smaller MVP first?`,
           `Since "${earliestLaunch.label}" is shorter than the stated "${longestMin.label}" requirement, which takes priority: moving the deadline or narrowing launch scope?`,
         ])
       );
     }
   }
 
-  // Conflict E: Static / No Backend vs Dynamic / Database / Auth features
-  const staticSpan = sentences.find((s) => STATIC_SITE_RE.test(s.text) && !REVISION_RE.test(s.text));
-  const dynamicSpan = sentences.find(
-    (s) => DYNAMIC_FEAT_RE.test(s.text) && !STATIC_SITE_RE.test(s.text) && !REVISION_RE.test(s.text)
-  );
-  if (staticSpan && dynamicSpan) {
+  // Conflict E: Static / No Backend vs Dynamic / Database / Auth features (same- or cross-sentence)
+  let staticSpan: TextSpan | null = null;
+  let dynamicSpan: TextSpan | null = null;
+  for (const s of sentences) {
+    if (REVISION_RE.test(s.text)) continue;
+    const hasStatic = STATIC_SITE_RE.test(s.text);
+    const dynMatch = findUnnegatedDynamicSpan(s);
+    if (hasStatic && dynMatch) {
+      const halves = splitContrastHalves(s);
+      if (halves && STATIC_SITE_RE.test(halves[0].text) && findUnnegatedDynamicSpan(halves[1])) {
+        staticSpan = halves[0];
+        dynamicSpan = halves[1];
+      } else if (
+        halves &&
+        findUnnegatedDynamicSpan(halves[0]) &&
+        STATIC_SITE_RE.test(halves[1].text)
+      ) {
+        dynamicSpan = halves[0];
+        staticSpan = halves[1];
+      } else {
+        staticSpan = findRegexSpan(s, STATIC_SITE_RE);
+        dynamicSpan = dynMatch;
+      }
+      break;
+    }
+    if (!staticSpan && hasStatic) staticSpan = s;
+    if (!dynamicSpan && dynMatch) dynamicSpan = dynMatch;
+  }
+  if (
+    staticSpan &&
+    dynamicSpan &&
+    !(staticSpan.start === dynamicSpan.start && staticSpan.end === dynamicSpan.end)
+  ) {
     pushConflict(
       'Feature',
       'Static / no-backend constraint conflicts with requested dynamic features (auth, payments, database, or tracking).',
@@ -927,18 +1180,32 @@ export function runLocalFallback(
 
   // Conflict F: Low Budget vs Enterprise / AI / Unlimited Scope
   if (budgetInfo && budgetInfo.approxInr > 0 && budgetInfo.approxInr <= 15000) {
-    const heavySentence = sentences.find((s) => Array.from(s.text.matchAll(HEAVY_SCOPE_RE)).length >= 1);
-    const budgetSentence = sentences.find((s) => s.text.includes(budgetInfo.quote)) ?? {
-      text: budgetInfo.quote,
-      start: sourceText.indexOf(budgetInfo.quote),
-      end: sourceText.indexOf(budgetInfo.quote) + budgetInfo.quote.length,
-    };
-    if (heavySentence) {
-      const matchedHeavy = Array.from(new Set(Array.from(sourceText.matchAll(HEAVY_SCOPE_RE), (m) => m[0])));
+    const heavySentence = sentences.find(
+      (s) =>
+        !REVISION_RE.test(s.text) &&
+        Array.from(s.text.matchAll(HEAVY_SCOPE_RE)).length >= 1
+    );
+    const resolvedBudget = resolveQuoteOffset(sourceText, budgetInfo.quote, null, null);
+    const budgetSpan: TextSpan | null =
+      sentences.find((s) => s.text.includes(budgetInfo.quote)) ??
+      (resolvedBudget.matched &&
+      resolvedBudget.startOffset !== null &&
+      resolvedBudget.endOffset !== null
+        ? {
+            text: sourceText.slice(resolvedBudget.startOffset, resolvedBudget.endOffset),
+            start: resolvedBudget.startOffset,
+            end: resolvedBudget.endOffset,
+          }
+        : null);
+
+    if (heavySentence && budgetSpan) {
+      const matchedHeavy = Array.from(
+        new Set(Array.from(sourceText.matchAll(HEAVY_SCOPE_RE), (m) => m[0]))
+      );
       pushConflict(
         'Budget',
         `Stated budget (${budgetInfo.quote}) appears misaligned with heavy scope demands (${matchedHeavy.slice(0, 3).join(', ')}).`,
-        budgetSentence,
+        budgetSpan,
         heavySentence,
         pickVariant(budgetInfo.quote, [
           `With a ceiling of ${budgetInfo.quote}, which core features must ship in phase 1 (since ${matchedHeavy.slice(0, 3).join(', ')} typically exceed that budget)?`,
@@ -950,7 +1217,6 @@ export function runLocalFallback(
 
   // ==================== PRIORITIZED CLIENT QUESTIONS ====================
 
-  // Rush-start warning when conflicts or undecided blockers exist
   const rushSpan = sentences.find((s) => RUSH_NO_Q_RE.test(s.text));
   if (rushSpan && (conflicts.length > 0 || undecidedTopics.length > 0)) {
     items.push(
@@ -975,8 +1241,9 @@ export function runLocalFallback(
     });
   }
 
-  // Focused blocker questions from undecided/deferred topics
-  const undecidedPayment = undecidedTopics.find((u) => /payment|gateway|processor/i.test(u.topic));
+  const undecidedPayment = undecidedTopics.find((u) =>
+    /payment|gateway|processor/i.test(u.topic)
+  );
   if (undecidedPayment) {
     questions.push({
       id: `q-${questions.length + 1}`,
@@ -1006,7 +1273,10 @@ export function runLocalFallback(
     });
   }
 
-  if (items.some((i) => i.category === 'Timeline' && i.status === 'Missing')) {
+  if (
+    !hasUndecidedIn('Timeline') &&
+    items.some((i) => i.category === 'Timeline' && i.status === 'Missing')
+  ) {
     questions.push({
       id: `q-${questions.length + 1}`,
       priority: 'Blocker',
@@ -1019,7 +1289,10 @@ export function runLocalFallback(
     });
   }
 
-  if (items.some((i) => i.category === 'Feature' && i.status === 'Missing')) {
+  if (
+    !hasUndecidedIn('Feature') &&
+    items.some((i) => i.category === 'Feature' && i.status === 'Missing')
+  ) {
     questions.push({
       id: `q-${questions.length + 1}`,
       priority: 'Blocker',
@@ -1029,7 +1302,10 @@ export function runLocalFallback(
     });
   }
 
-  if (items.some((i) => i.category === 'Content' && !i.quote)) {
+  if (
+    !hasUndecidedContent &&
+    items.some((i) => i.category === 'Content' && !i.quote)
+  ) {
     questions.push({
       id: `q-${questions.length + 1}`,
       priority: 'Blocker',
@@ -1042,9 +1318,10 @@ export function runLocalFallback(
     });
   }
 
-  // Group visual vague words cleanly into one sharp clarifier
   const styleVagues = matchedVagueWords.filter((w) =>
-    /modern|clean|unique|sleek|minimal|stylish|premium|luxury|professional|polished|original|bespoke/i.test(w)
+    /modern|clean|unique|sleek|minimal|stylish|premium|luxury|professional|polished|original|bespoke/i.test(
+      w
+    )
   );
   if (styleVagues.length > 0) {
     questions.push({
@@ -1059,7 +1336,13 @@ export function runLocalFallback(
     });
   }
 
-  if (items.some((i) => i.label.toLowerCase().includes('security') || i.label.toLowerCase().includes('unlimited'))) {
+  if (
+    items.some(
+      (i) =>
+        i.label.toLowerCase().includes('security') ||
+        i.label.toLowerCase().includes('unlimited')
+    )
+  ) {
     questions.push({
       id: `q-${questions.length + 1}`,
       priority: 'Clarifier',
@@ -1069,7 +1352,10 @@ export function runLocalFallback(
     });
   }
 
-  if (items.some((i) => i.category === 'Budget' && i.status === 'Missing')) {
+  if (
+    !hasUndecidedIn('Budget') &&
+    items.some((i) => i.category === 'Budget' && i.status === 'Missing')
+  ) {
     questions.push({
       id: `q-${questions.length + 1}`,
       priority: 'Clarifier',
@@ -1077,9 +1363,22 @@ export function runLocalFallback(
       text: 'Do you have a target budget range in mind for this build?',
       selected: false,
     });
-  } else if (items.some((i) => i.category === 'Budget' && i.status === 'Unclear')) { questions.push({ id: `q-${questions.length + 1}`, priority: 'Clarifier', linkedId: items.find((i) => i.category === 'Budget')?.id ?? null, text: 'Which currency applies to your stated budget (e.g., INR, USD, EUR), and is the upper amount a hard cap?', selected: false }); }
+  } else if (items.some((i) => i.category === 'Budget' && i.status === 'Unclear')) {
+    questions.push({
+      id: `q-${questions.length + 1}`,
+      priority: 'Clarifier',
+      linkedId: items.find((i) => i.category === 'Budget')?.id ?? null,
+      text: budgetInfo?.hasCurrency
+        ? 'Is your estimated budget flexible, or should we treat the upper figure as a hard cap?'
+        : 'Which currency applies to your stated budget (e.g., INR, USD, EUR), and is the upper amount a hard cap?',
+      selected: false,
+    });
+  }
 
-  if (items.some((i) => i.category === 'DefinitionOfDone' && i.status === 'Missing')) {
+  if (
+    !hasUndecidedIn('DefinitionOfDone') &&
+    items.some((i) => i.category === 'DefinitionOfDone' && i.status === 'Missing')
+  ) {
     questions.push({
       id: `q-${questions.length + 1}`,
       priority: 'Clarifier',
@@ -1112,59 +1411,83 @@ export function runLocalFallback(
       id: 'field-objective',
       label: 'Objective & Deliverable',
       value: obj.length > 0 ? obj.join('; ') : 'To be confirmed',
-      isResolved: obj.length > 0 && !hasConflictIn('Deliverable'),
+      isResolved:
+        obj.length > 0 && !hasConflictIn('Deliverable') && !hasUndecidedIn('Deliverable'),
       provenance: 'source',
       scopeNote: hasConflictIn('Deliverable')
         ? 'Unresolved conflict detected in deliverable / design direction.'
-        : null,
+        : hasUndecidedIn('Deliverable')
+          ? 'Core deliverable decision still unfinalized.'
+          : null,
     },
     {
       id: 'field-features',
       label: 'Features & Scope',
       value: feats.length > 0 ? feats.join(', ') : 'To be confirmed',
-      isResolved: feats.length > 0 && !hasConflictIn('Feature') && !undecidedPayment,
+      isResolved:
+        feats.length > 0 && !hasConflictIn('Feature') && !hasUndecidedIn('Feature'),
       provenance: 'source',
       scopeNote: hasConflictIn('Feature')
         ? 'Conflict detected between requested features / auth policy.'
         : undecidedPayment
           ? 'Payment provider not selected yet.'
-          : null,
+          : hasUndecidedIn('Feature')
+            ? 'One or more feature decisions are still unfinalized.'
+            : null,
     },
     {
       id: 'field-timeline',
       label: 'Target Deadline',
       value: time.length > 0 ? time.join('; ') : 'To be confirmed',
-      isResolved: time.length > 0 && !hasConflictIn('Timeline'),
+      isResolved:
+        time.length > 0 && !hasConflictIn('Timeline') && !hasUndecidedIn('Timeline'),
       provenance: 'source',
       scopeNote: hasConflictIn('Timeline')
         ? 'Launch target conflicts with stated minimum build duration.'
-        : null,
+        : hasUndecidedIn('Timeline')
+          ? 'Timeline decision still pending.'
+          : null,
     },
     {
       id: 'field-content',
       label: 'Content & Assets',
       value: content.length > 0 ? content.join('; ') : 'To be confirmed',
-      isResolved: content.length > 0 && !hasUndecidedContent,
+      isResolved:
+        content.length > 0 && !hasConflictIn('Content') && !hasUndecidedContent,
       provenance: 'source',
-      scopeNote: hasUndecidedContent ? 'Brand / content items still unfinalized.' : null,
+      scopeNote: hasConflictIn('Content')
+        ? 'Conflicting content / asset details detected.'
+        : hasUndecidedContent
+          ? 'Brand / content items still unfinalized.'
+          : null,
     },
     {
       id: 'field-budget',
       label: 'Budget / Constraints',
       value: budget.length > 0 ? budget.join('; ') : 'To be confirmed',
-      isResolved: budget.length > 0 && !hasConflictIn('Budget'),
+      isResolved:
+        budget.length > 0 && !hasConflictIn('Budget') && !hasUndecidedIn('Budget'),
       provenance: 'source',
       scopeNote: hasConflictIn('Budget')
         ? 'Budget may not cover stated enterprise / AI / unlimited scope.'
-        : null,
+        : hasUndecidedIn('Budget')
+          ? 'Budget decision still pending.'
+          : null,
     },
     {
       id: 'field-dod',
       label: 'Definition of Done',
       value: dod.length > 0 ? dod.join('; ') : 'To be confirmed',
-      isResolved: dod.length > 0,
+      isResolved:
+        dod.length > 0 &&
+        !hasConflictIn('DefinitionOfDone') &&
+        !hasUndecidedIn('DefinitionOfDone'),
       provenance: 'source',
-      scopeNote: null,
+      scopeNote: hasConflictIn('DefinitionOfDone')
+        ? 'Conflicting acceptance criteria detected.'
+        : hasUndecidedIn('DefinitionOfDone')
+          ? 'Sign-off criteria still pending.'
+          : null,
     },
   ];
 
@@ -1201,7 +1524,7 @@ export function runLocalFallback(
 
   if (undecidedTopics.length > 0) {
     checklist.push({
-      id: `chk-undecided`,
+      id: 'chk-undecided',
       text: `Confirm undecided items: ${undecidedTopics.map((u) => u.topic).join(', ')}`,
       completed: false,
       isResolved: false,

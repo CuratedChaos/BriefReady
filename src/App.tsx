@@ -41,6 +41,13 @@ function getInitialTheme(): ThemeMode {
   }
 }
 
+function normalizeQuestionKey(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
 function buildDocumentFromLLM(
   sourceText: string,
   payload: RawLLMPayload
@@ -54,9 +61,20 @@ function buildDocumentFromLLM(
     Array.isArray(payload.conflicts) ? payload.conflicts : []
   );
 
+  // Pair conflict questions by conflict ID rather than array index.
+  const conflictQuestionIdByConflictId = new Map<string, string>();
+  for (const conflict of conflicts) {
+    if (conflict.questionId) {
+      conflictQuestionIdByConflictId.set(conflict.id, conflict.questionId);
+    }
+  }
+
   const mappedConflictQuestions: ClientQuestion[] = conflictQuestions.map(
     (cq, idx): ClientQuestion => ({
-      id: conflicts[idx]?.questionId ?? `q-conflict-${idx + 1}`,
+      id:
+        (cq.linkedId
+          ? conflictQuestionIdByConflictId.get(cq.linkedId)
+          : undefined) ?? `q-conflict-${idx + 1}`,
       priority: 'Conflict',
       linkedId: cq.linkedId,
       text: cq.text,
@@ -83,10 +101,37 @@ function buildDocumentFromLLM(
       };
     });
 
+  // Deduplicate questions, keeping linked Conflict questions first.
+  const seenQuestionKeys = new Set<string>();
   const questions: ClientQuestion[] = [
     ...mappedConflictQuestions,
     ...llmQuestions,
-  ];
+  ].filter((q) => {
+    const key = normalizeQuestionKey(q.text);
+    if (!key || seenQuestionKeys.has(key)) return false;
+    seenQuestionKeys.add(key);
+    return true;
+  });
+
+  // Track which categories have unresolved conflicts (falls back safely if
+  // offsetResolver does not copy `category` onto resolved conflicts).
+  const conflictCategories = new Set<string>();
+  let hasUntypedConflict = false;
+  for (const conflict of conflicts) {
+    const cat =
+      'category' in conflict &&
+      typeof (conflict as { category?: unknown }).category === 'string'
+        ? (conflict as { category: string }).category
+        : null;
+    if (cat) {
+      conflictCategories.add(cat);
+    } else {
+      hasUntypedConflict = true;
+    }
+  }
+  const hasConflictIn = (cat: ItemCategory) =>
+    conflictCategories.has(cat) ||
+    (hasUntypedConflict && cat === 'Deliverable');
 
   const confirmedBy = (cat: ItemCategory) =>
     items
@@ -100,12 +145,24 @@ function buildDocumentFromLLM(
   const budget = confirmedBy('Budget');
   const dod = confirmedBy('DefinitionOfDone');
 
+  const rawObjective =
+    'briefObjective' in payload &&
+    typeof (payload as { briefObjective?: unknown }).briefObjective === 'string'
+      ? (payload as { briefObjective: string }).briefObjective.trim()
+      : '';
+  const hasMeaningfulObjective =
+    rawObjective.length > 0 && rawObjective.toLowerCase() !== 'to be confirmed';
+
   const briefFields: EditableBriefField[] = [
     {
       id: 'field-objective',
       label: 'Objective & Deliverable',
-      value: obj.length > 0 ? obj.join('; ') : 'To be confirmed',
-      isResolved: obj.length > 0 && conflicts.length === 0,
+      value: hasMeaningfulObjective
+        ? rawObjective
+        : obj.length > 0
+          ? obj.join('; ')
+          : 'To be confirmed',
+      isResolved: obj.length > 0 && !hasConflictIn('Deliverable'),
       provenance: 'source',
       scopeNote: null,
     },
@@ -113,7 +170,7 @@ function buildDocumentFromLLM(
       id: 'field-features',
       label: 'Features & Scope',
       value: feats.length > 0 ? feats.join(', ') : 'To be confirmed',
-      isResolved: feats.length > 0,
+      isResolved: feats.length > 0 && !hasConflictIn('Feature'),
       provenance: 'source',
       scopeNote: null,
     },
@@ -121,7 +178,7 @@ function buildDocumentFromLLM(
       id: 'field-timeline',
       label: 'Target Deadline',
       value: time.length > 0 ? time.join('; ') : 'To be confirmed',
-      isResolved: time.length > 0,
+      isResolved: time.length > 0 && !hasConflictIn('Timeline'),
       provenance: 'source',
       scopeNote: null,
     },
@@ -129,7 +186,7 @@ function buildDocumentFromLLM(
       id: 'field-content',
       label: 'Content & Assets',
       value: content.length > 0 ? content.join('; ') : 'To be confirmed',
-      isResolved: content.length > 0,
+      isResolved: content.length > 0 && !hasConflictIn('Content'),
       provenance: 'source',
       scopeNote: null,
     },
@@ -137,7 +194,7 @@ function buildDocumentFromLLM(
       id: 'field-budget',
       label: 'Budget / Constraints',
       value: budget.length > 0 ? budget.join('; ') : 'To be confirmed',
-      isResolved: budget.length > 0,
+      isResolved: budget.length > 0 && !hasConflictIn('Budget'),
       provenance: 'source',
       scopeNote: null,
     },
@@ -145,7 +202,7 @@ function buildDocumentFromLLM(
       id: 'field-dod',
       label: 'Definition of Done',
       value: dod.length > 0 ? dod.join('; ') : 'To be confirmed',
-      isResolved: dod.length > 0,
+      isResolved: dod.length > 0 && !hasConflictIn('DefinitionOfDone'),
       provenance: 'source',
       scopeNote: null,
     },
@@ -250,9 +307,15 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
+    // Skip initial hydration write so a failed load never overwrites storage.
+    if (doc === initialLoad.data) return;
     const { ok, error } = saveBriefDocument(doc);
-    if (!ok && error) setStorageError(error);
-  }, [doc]);
+    if (!ok && error) {
+      setStorageError(error);
+    } else if (ok) {
+      setStorageError(null);
+    }
+  }, [doc, initialLoad.data]);
 
   const runAnalysis = async (rawText: string, modeToUse: AnalysisMode) => {
     const trimmed = rawText.trim();
@@ -288,27 +351,40 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rawText: trimmed }),
       });
-      const json = (await res.json()) as {
+
+      let json: {
         ok?: boolean;
         data?: RawLLMPayload;
         reason?: string;
-      };
+      } | null = null;
 
-      if (!res.ok || !json.ok || !json.data) {
-        const fallbackDoc = runLocalFallback(
-          trimmed,
-          json.reason ?? 'AI endpoint unavailable.'
-        );
-        setDoc(fallbackDoc);
+      try {
+        const parsed: unknown = await res.json();
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          json = parsed as {
+            ok?: boolean;
+            data?: RawLLMPayload;
+            reason?: string;
+          };
+        }
+      } catch {
+        json = null;
+      }
+
+      if (!res.ok || !json?.ok || !json.data) {
+        const fallbackReason =
+          json?.reason ??
+          (!res.ok
+            ? `AI proxy returned HTTP ${res.status}.`
+            : 'AI endpoint unavailable.');
+        setDoc(runLocalFallback(trimmed, fallbackReason));
       } else {
         setDoc(buildDocumentFromLLM(trimmed, json.data));
       }
     } catch {
-      const fallbackDoc = runLocalFallback(
-        trimmed,
-        'AI proxy (/api/analyze) could not be reached.'
+      setDoc(
+        runLocalFallback(trimmed, 'AI proxy (/api/analyze) could not be reached.')
       );
-      setDoc(fallbackDoc);
     } finally {
       setIsEditingSource(false);
       setActiveTab('audit');
@@ -416,7 +492,16 @@ export default function App() {
         ? {
             ...prev,
             checklist: prev.checklist.map((c) =>
-              c.id === id ? { ...c, text, provenance: 'user_provided' } : c
+              c.id === id
+                ? {
+                    ...c,
+                    text,
+                    provenance:
+                      c.provenance === 'scope_change'
+                        ? 'scope_change'
+                        : 'user_provided',
+                  }
+                : c
             ),
           }
         : prev
@@ -431,7 +516,7 @@ export default function App() {
             checklist: [
               ...prev.checklist,
               {
-                id: `chk-${Date.now()}`,
+                id: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                 text,
                 completed: false,
                 isResolved: true,

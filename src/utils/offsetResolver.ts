@@ -16,8 +16,26 @@ interface NormalizedBuffer {
   map: IndexSpan[];
 }
 
+interface CachedBuffers {
+  exact: NormalizedBuffer;
+  lower: NormalizedBuffer;
+}
+
 const COMBINING_MARK_RE = /\p{M}/u;
 const WHITESPACE_RE = /^\s$/u;
+const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
+
+const HEDGED_CLAUSE_RE =
+  /\b(maybe|might|possibly|probably|hopefully|tentative|tbd|if possible|if budget allows|not sure|to be decided|pending confirmation)\b/i;
+
+const VALID_CATEGORIES: Set<ItemCategory> = new Set([
+  'Deliverable',
+  'Feature',
+  'Timeline',
+  'Content',
+  'Budget',
+  'DefinitionOfDone',
+]);
 
 /** Standardize curly quotes and dashes 1-to-1 before NFC matching */
 function normalizeTypography(input: string): string {
@@ -87,6 +105,13 @@ function buildNormalizedBuffer(source: string, lower: boolean): NormalizedBuffer
   return { text, map };
 }
 
+function buildCachedBuffers(sourceText: string): CachedBuffers {
+  return {
+    exact: buildNormalizedBuffer(sourceText, false),
+    lower: buildNormalizedBuffer(sourceText, true),
+  };
+}
+
 function normalizeQuery(query: string, lower: boolean): string {
   const collapsed = normalizeTypography(query.trim()).replace(/\s+/g, ' ');
   return lower ? collapsed.toLowerCase() : collapsed;
@@ -95,9 +120,30 @@ function normalizeQuery(query: string, lower: boolean): string {
 function findAllOccurrences(haystack: string, needle: string): number[] {
   if (!needle) return [];
   const positions: number[] = [];
+  const needleStartsWord = WORD_CHAR_RE.test(
+    String.fromCodePoint(needle.codePointAt(0)!)
+  );
+  const needleChars = Array.from(needle);
+  const needleEndsWord = WORD_CHAR_RE.test(needleChars[needleChars.length - 1]);
+
   let idx = haystack.indexOf(needle);
   while (idx !== -1) {
-    positions.push(idx);
+    const end = idx + needle.length;
+    const prevChar =
+      idx > 0
+        ? Array.from(haystack.slice(Math.max(0, idx - 2), idx)).pop() ?? ''
+        : '';
+    const nextChar =
+      end < haystack.length
+        ? String.fromCodePoint(haystack.codePointAt(end)!)
+        : '';
+
+    const leftOk = !needleStartsWord || !prevChar || !WORD_CHAR_RE.test(prevChar);
+    const rightOk = !needleEndsWord || !nextChar || !WORD_CHAR_RE.test(nextChar);
+
+    if (leftOk && rightOk) {
+      positions.push(idx);
+    }
     idx = haystack.indexOf(needle, idx + 1);
   }
   return positions;
@@ -110,25 +156,28 @@ export interface OffsetMatch {
   ambiguous: boolean;
 }
 
-/**
- * Resolves a quote locally in JavaScript using UTF-16 code-unit indices.
- * Disambiguates repeated quotes with contextBefore/contextAfter and used spans.
- */
-export function resolveQuoteOffset(
-  sourceText: string,
+function resolveQuoteWithBuffers(
+  buffers: CachedBuffers,
   quote: string | null,
   contextBefore: string | null,
   contextAfter: string | null,
   usedSpans: Set<string> = new Set()
 ): OffsetMatch {
   if (!quote || !quote.trim()) {
-    return { startOffset: null, endOffset: null, matched: false, ambiguous: false };
+    return {
+      startOffset: null,
+      endOffset: null,
+      matched: false,
+      ambiguous: false,
+    };
   }
 
-  const attempts: boolean[] = [false, true]; // Exact case first, then case-insensitive
+  const attempts: { lower: boolean; buffer: NormalizedBuffer }[] = [
+    { lower: false, buffer: buffers.exact }, // Exact case first
+    { lower: true, buffer: buffers.lower }, // Case-insensitive fallback
+  ];
 
-  for (const lower of attempts) {
-    const buffer = buildNormalizedBuffer(sourceText, lower);
+  for (const { lower, buffer } of attempts) {
     const needle = normalizeQuery(quote, lower);
     const matches = findAllOccurrences(buffer.text, needle);
 
@@ -162,10 +211,7 @@ export function resolveQuoteOffset(
 
     scored.sort((a, b) => b.score - a.score || a.startOffset - b.startOffset);
     const best = scored[0];
-    const tied =
-      scored.length > 1 &&
-      scored[1].score === best.score &&
-      best.score <= 1;
+    const tied = scored.length > 1 && scored[1].score === best.score;
 
     usedSpans.add(best.spanKey);
     return {
@@ -176,7 +222,40 @@ export function resolveQuoteOffset(
     };
   }
 
-  return { startOffset: null, endOffset: null, matched: false, ambiguous: false };
+  return {
+    startOffset: null,
+    endOffset: null,
+    matched: false,
+    ambiguous: false,
+  };
+}
+
+/**
+ * Resolves a quote locally in JavaScript using UTF-16 code-unit indices.
+ * Disambiguates repeated quotes with contextBefore/contextAfter and used spans.
+ */
+export function resolveQuoteOffset(
+  sourceText: string,
+  quote: string | null,
+  contextBefore: string | null,
+  contextAfter: string | null,
+  usedSpans: Set<string> = new Set()
+): OffsetMatch {
+  if (!quote || !quote.trim()) {
+    return {
+      startOffset: null,
+      endOffset: null,
+      matched: false,
+      ambiguous: false,
+    };
+  }
+  return resolveQuoteWithBuffers(
+    buildCachedBuffers(sourceText),
+    quote,
+    contextBefore,
+    contextAfter,
+    usedSpans
+  );
 }
 
 /**
@@ -191,28 +270,21 @@ export function getContainingClause(
   const before = sourceText.slice(0, startOffset);
   const after = sourceText.slice(endOffset);
 
-  const clauseBreakBefore = /[.!?;\n]|\b(?:but|however|although|whereas|except)\b/gi;
+  const clauseBreakBefore =
+    /(?:[!?;\n]|\.(?!\d)|\b(?:but|however|although|whereas|except)\b)/gi;
   let clauseStart = 0;
   let m: RegExpExecArray | null;
   while ((m = clauseBreakBefore.exec(before)) !== null) {
     clauseStart = m.index + m[0].length;
   }
 
-  const clauseBreakAfter = /[.!?;\n]|\b(?:but|however|although|whereas|except)\b/i;
+  const clauseBreakAfter =
+    /(?:[!?;\n]|\.(?!\d)|\b(?:but|however|although|whereas|except)\b)/i;
   const afterMatch = clauseBreakAfter.exec(after);
   const clauseEnd = afterMatch ? endOffset + afterMatch.index : sourceText.length;
 
   return sourceText.slice(clauseStart, clauseEnd).trim();
 }
-
-const VALID_CATEGORIES: Set<ItemCategory> = new Set([
-  'Deliverable',
-  'Feature',
-  'Timeline',
-  'Content',
-  'Budget',
-  'DefinitionOfDone',
-]);
 
 /** Lightweight deterministic FNV-1a hex fingerprint for immutable source tracking */
 export function computeSourceHash(sourceText: string): string {
@@ -226,42 +298,60 @@ export function computeSourceHash(sourceText: string): string {
 
 /**
  * Verifies every LLM-returned item locally.
- * - Unverified Confirmed/Unclear quotes are NEVER allowed to remain Confirmed.
- * - Ambiguous repeated matches lower confidence to Medium (independent of status).
+ * - Unverified Confirmed/Unclear quotes are NEVER allowed to remain Confirmed/Unclear.
+ * - Ambiguous repeated matches lower confidence from High to Medium (independent of status).
  */
 export function validateAndResolveItems(
   sourceText: string,
   rawItems: RawLLMExtractionItem[]
 ): BriefItem[] {
+  const buffers = buildCachedBuffers(sourceText);
   const usedSpans = new Set<string>();
 
   return rawItems.map((raw, idx) => {
     const category: ItemCategory = VALID_CATEGORIES.has(raw.category)
       ? raw.category
       : 'Deliverable';
+    const rawStatus =
+      raw.status === 'Confirmed' ||
+      raw.status === 'Unclear' ||
+      raw.status === 'Missing'
+        ? raw.status
+        : 'Unclear';
+    const rawConfidence =
+      raw.confidence === 'High' ||
+      raw.confidence === 'Medium' ||
+      raw.confidence === 'Low'
+        ? raw.confidence
+        : 'Medium';
+    const label =
+      typeof raw.label === 'string' && raw.label.trim()
+        ? raw.label.trim()
+        : `${category} (${rawStatus.toLowerCase()})`;
+    const baseReason = typeof raw.reason === 'string' ? raw.reason.trim() : '';
 
-    if (raw.status === 'Missing' || !raw.quote) {
+    if (rawStatus === 'Missing' || !raw.quote || !raw.quote.trim()) {
+      const downgraded = rawStatus !== 'Missing';
       return {
         id: `item-${idx + 1}`,
         category,
-        label: raw.label || `${category} (missing)`,
-        status: raw.status === 'Confirmed' ? 'Missing' : raw.status,
-        confidence: raw.status === 'Confirmed' ? 'Low' : raw.confidence,
+        label,
+        status: 'Missing',
+        confidence: downgraded ? 'Low' : rawConfidence,
         provenance: 'source',
         quote: null,
         contextBefore: null,
         contextAfter: null,
         startOffset: null,
         endOffset: null,
-        reason:
-          raw.status === 'Confirmed'
-            ? `${raw.reason} (Downgraded: no verifiable quote found in source.)`
-            : raw.reason,
+        reason: downgraded
+          ? `${baseReason ? `${baseReason} ` : ''}(Downgraded from "${rawStatus}": no verifiable quote found in source.)`
+          : baseReason || `No explicit ${category.toLowerCase()} detail found in source request.`,
       };
     }
 
-    const match = resolveQuoteOffset(
-      sourceText,
+    const match = resolveQuoteWithBuffers(
+      buffers,
       raw.quote,
       raw.contextBefore,
       raw.contextAfter,
@@ -272,7 +362,7 @@ export function validateAndResolveItems(
       return {
         id: `item-${idx + 1}`,
         category,
-        label: raw.label,
+        label,
         status: 'Missing',
         confidence: 'Low',
         provenance: 'source',
@@ -281,30 +371,33 @@ export function validateAndResolveItems(
         contextAfter: null,
         startOffset: null,
         endOffset: null,
-        reason: `Quote could not be verified verbatim in source request; downgraded from "${raw.status}".`,
+        reason: `Quote could not be verified verbatim in source request; downgraded from "${rawStatus}".`,
       };
     }
 
     const exactSlice = sourceText.slice(match.startOffset, match.endOffset);
-    const clause = getContainingClause(sourceText, match.startOffset, match.endOffset);
-    const hedgedInClause = /\b(maybe|might|possibly|probably|hopefully|if budget allows|not sure)\b/i.test(
-      clause
+    const clause = getContainingClause(
+      sourceText,
+      match.startOffset,
+      match.endOffset
     );
+    const hedgedInClause = HEDGED_CLAUSE_RE.test(clause);
 
-    let finalStatus = raw.status;
-    let finalConfidence = match.ambiguous ? 'Medium' : raw.confidence;
-    let reason = raw.reason;
+    let finalStatus = rawStatus;
+    let finalConfidence =
+      match.ambiguous && rawConfidence === 'High' ? 'Medium' : rawConfidence;
+    let reason = baseReason;
 
     if (finalStatus === 'Confirmed' && hedgedInClause) {
       finalStatus = 'Unclear';
-      finalConfidence = 'Medium';
-      reason = `${reason} (Flagged Unclear: conditional or uncertain phrasing in the same clause.)`;
+      finalConfidence = finalConfidence === 'High' ? 'Medium' : finalConfidence;
+      reason = `${reason ? `${reason} ` : ''}(Flagged Unclear: conditional or uncertain phrasing in the same clause.)`;
     }
 
     return {
       id: `item-${idx + 1}`,
       category,
-      label: raw.label,
+      label,
       status: finalStatus,
       confidence: finalConfidence,
       provenance: 'source',
@@ -321,53 +414,74 @@ export function validateAndResolveItems(
 export function validateAndResolveConflicts(
   sourceText: string,
   rawConflicts: RawLLMConflict[]
-): { conflicts: Conflict[]; conflictQuestions: { linkedId: string; text: string }[] } {
+): {
+  conflicts: Conflict[];
+  conflictQuestions: { linkedId: string; text: string }[];
+} {
+  const buffers = buildCachedBuffers(sourceText);
   const conflicts: Conflict[] = [];
   const conflictQuestions: { linkedId: string; text: string }[] = [];
 
-  rawConflicts.forEach((raw, idx) => {
+  for (const raw of rawConflicts) {
+    if (!raw || typeof raw !== 'object') continue;
+
     const used = new Set<string>();
-    const matchA = resolveQuoteOffset(
-      sourceText,
+    const matchA = resolveQuoteWithBuffers(
+      buffers,
       raw.statementA?.quote ?? null,
       raw.statementA?.contextBefore ?? null,
       raw.statementA?.contextAfter ?? null,
       used
     );
-    const matchB = resolveQuoteOffset(
-      sourceText,
+    const matchB = resolveQuoteWithBuffers(
+      buffers,
       raw.statementB?.quote ?? null,
       raw.statementB?.contextBefore ?? null,
       raw.statementB?.contextAfter ?? null,
       used
     );
 
-    if (!matchA.matched && !matchB.matched) return;
+    // Enforce "No Evidence, No Fact": both sides must verify verbatim and cannot point to the exact same span.
+    if (
+      !matchA.matched ||
+      !matchB.matched ||
+      matchA.startOffset === null ||
+      matchA.endOffset === null ||
+      matchB.startOffset === null ||
+      matchB.endOffset === null ||
+      (matchA.startOffset === matchB.startOffset &&
+        matchA.endOffset === matchB.endOffset)
+    ) {
+      continue;
+    }
 
-    const id = `conflict-${idx + 1}`;
-    const qId = `q-conflict-${idx + 1}`;
+    const seq = conflicts.length + 1;
+    const id = `conflict-${seq}`;
+    const qId = `q-conflict-${seq}`;
     const category: ItemCategory = VALID_CATEGORIES.has(raw.category)
       ? raw.category
       : 'Deliverable';
+    const summary =
+      typeof raw.summary === 'string' && raw.summary.trim()
+        ? raw.summary.trim()
+        : `Conflicting ${category.toLowerCase()} requirements`;
+    const question =
+      typeof raw.question === 'string' && raw.question.trim()
+        ? raw.question.trim()
+        : `Please clarify how to resolve: ${summary}`;
 
     conflicts.push({
       id,
       category,
-      summary: raw.summary,
+      summary,
       statements: [
         {
-          quote:
-            matchA.startOffset !== null && matchA.endOffset !== null
-              ? sourceText.slice(matchA.startOffset, matchA.endOffset)
-              : null,
+          quote: sourceText.slice(matchA.startOffset, matchA.endOffset),
           startOffset: matchA.startOffset,
           endOffset: matchA.endOffset,
         },
         {
-          quote:
-            matchB.startOffset !== null && matchB.endOffset !== null
-              ? sourceText.slice(matchB.startOffset, matchB.endOffset)
-              : null,
+          quote: sourceText.slice(matchB.startOffset, matchB.endOffset),
           startOffset: matchB.startOffset,
           endOffset: matchB.endOffset,
         },
@@ -377,9 +491,9 @@ export function validateAndResolveConflicts(
 
     conflictQuestions.push({
       linkedId: id,
-      text: raw.question,
+      text: question,
     });
-  });
+  }
 
   return { conflicts, conflictQuestions };
 }
