@@ -1,9 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Mail, X } from 'lucide-react';
 import { AmbientBackground } from './components/AmbientBackground';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { Header } from './components/Header';
 import { ReviewPanel } from './components/ReviewPanel';
 import { SourcePanel } from './components/SourcePanel';
+import {
+  consumeBriefFromHash,
+  type ImportedEmailPayload,
+} from './utils/extensionImport';
 import type {
   ActiveTab,
   AnalysisMode,
@@ -294,6 +299,32 @@ export default function App() {
   } | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showEditConfirm, setShowEditConfirm] = useState(false);
+  const [importedEmail, setImportedEmail] =
+    useState<ImportedEmailPayload | null>(null);
+  const [importNeedsReplaceConfirm, setImportNeedsReplaceConfirm] =
+    useState(false);
+  const didConsumeHashRef = useRef(false);
+
+  useEffect(() => {
+    if (didConsumeHashRef.current) return;
+    didConsumeHashRef.current = true;
+
+    const imported = consumeBriefFromHash();
+    if (!imported) return;
+
+    if (initialLoad.data !== null) {
+      setImportedEmail(imported);
+      setImportNeedsReplaceConfirm(true);
+      return;
+    }
+
+    setDraftInput(imported.text);
+    setIsEditingSource(true);
+    setActiveHighlight(null);
+    setInputError(null);
+    setImportedEmail(imported);
+    setImportNeedsReplaceConfirm(false);
+  }, [initialLoad.data]);
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -396,6 +427,29 @@ export default function App() {
       setActiveTab('audit');
       setIsAnalyzing(false);
     }
+  };
+
+  const handleLoadImportedEmail = () => {
+    if (!importedEmail) return;
+    setDraftInput(importedEmail.text);
+    setIsEditingSource(true);
+    setActiveHighlight(null);
+    setInputError(null);
+    setImportNeedsReplaceConfirm(false);
+  };
+
+  const handleAnalyzeImportedEmail = () => {
+    if (!importedEmail) return;
+    const textToAnalyze = importedEmail.text;
+    setDraftInput(textToAnalyze);
+    setIsEditingSource(true);
+    setImportNeedsReplaceConfirm(false);
+    void runAnalysis(textToAnalyze, preferredMode);
+  };
+
+  const handleDismissImportedEmail = () => {
+    setImportedEmail(null);
+    setImportNeedsReplaceConfirm(false);
   };
 
   const highlightRanges = useMemo<HighlightRange[]>(() => {
@@ -643,6 +697,8 @@ export default function App() {
     setActiveHighlight(null);
     setStorageError(null);
     setInputError(null);
+    setImportedEmail(null);
+    setImportNeedsReplaceConfirm(false);
     setShowDeleteConfirm(false);
   };
 
@@ -667,6 +723,83 @@ export default function App() {
         >
           <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/60 dark:text-amber-200">
             {storageError}
+          </div>
+        </div>
+      )}
+
+      {importedEmail && (
+        <div
+          role="status"
+          className="mx-auto mt-3 w-full max-w-7xl px-4 sm:px-6"
+        >
+          <div
+            className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs ${
+              importNeedsReplaceConfirm
+                ? 'border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-500/35 dark:bg-amber-950/50 dark:text-amber-100'
+                : 'border-sky-200 bg-sky-50/90 text-sky-950 dark:border-cyan-500/30 dark:bg-cyan-950/35 dark:text-cyan-100'
+            }`}
+          >
+            <div className="flex min-w-0 items-start gap-2.5">
+              <Mail
+                className="mt-0.5 h-4 w-4 shrink-0 opacity-80"
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <span className="font-semibold">
+                  {importNeedsReplaceConfirm
+                    ? 'Gmail email ready to import: '
+                    : 'Imported from Gmail: '}
+                </span>
+                <span className="font-medium">
+                  {importedEmail.subject || '(No subject)'}
+                </span>
+                {importedEmail.sender && (
+                  <span className="opacity-80">
+                    {' '}
+                    from {importedEmail.sender}
+                  </span>
+                )}
+                {importedEmail.truncated && (
+                  <span className="ml-1.5 font-mono text-[11px] opacity-80">
+                    (capped at 8,000 chars)
+                  </span>
+                )}
+                {importNeedsReplaceConfirm && (
+                  <p className="mt-0.5 text-[11px] opacity-85">
+                    Your saved brief is still intact. Load this email into the
+                    editor or analyze it now.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              {importNeedsReplaceConfirm && (
+                <button
+                  type="button"
+                  onClick={handleLoadImportedEmail}
+                  className="rounded-lg border border-amber-400/80 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-950 transition hover:bg-amber-100 dark:border-amber-500/40 dark:bg-[#0B131C] dark:text-amber-200 dark:hover:bg-amber-900/40"
+                >
+                  Load into Editor
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={isAnalyzing}
+                onClick={handleAnalyzeImportedEmail}
+                className="rounded-lg bg-[#0F172A] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#1E293B] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-cyan-500 dark:text-[#071018] dark:hover:bg-cyan-400"
+              >
+                {isAnalyzing ? 'Analyzing...' : 'Analyze Now'}
+              </button>
+              <button
+                type="button"
+                onClick={handleDismissImportedEmail}
+                aria-label="Dismiss Gmail import notice"
+                className="rounded-md p-1 opacity-70 transition hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/10"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         </div>
       )}

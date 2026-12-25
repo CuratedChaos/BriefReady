@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "BriefReady — Gmail to Brief",
+  "version": "1.0.0",
+  "description": "Send the currently open Gmail email into BriefReady with one click. No Gmail API, no OAuth, and no background inbox access.",
+  "permissions": ["activeTab", "scripting"],
+  "action": {
+    "default_title": "Send Open Email to BriefReady",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://mail.google.com/*"],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}
