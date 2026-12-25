@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Analytics } from '@vercel/analytics/react';
 import { AmbientBackground } from './components/AmbientBackground';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { Header } from './components/Header';
@@ -716,6 +717,7 @@ export default function App() {
         onConfirm={handleConfirmDeleteAll}
         onCancel={() => setShowDeleteConfirm(false)}
       />
+      <Analytics />
     </div>
   );
 }
