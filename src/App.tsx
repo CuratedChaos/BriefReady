@@ -31,7 +31,10 @@ import {
 
 type ThemeMode = 'dark' | 'light';
 
+const MAX_INPUT_CHARS = 8000;
+
 function getInitialTheme(): ThemeMode {
+  if (typeof window === 'undefined') return 'dark';
   try {
     return window.localStorage.getItem('briefready_theme') === 'light'
       ? 'light'
@@ -293,12 +296,15 @@ export default function App() {
   const [showEditConfirm, setShowEditConfirm] = useState(false);
 
   useEffect(() => {
-    const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
+    if (typeof document !== 'undefined') {
+      const root = document.documentElement;
+      if (theme === 'dark') {
+        root.classList.add('dark');
+      } else {
+        root.classList.remove('dark');
+      }
     }
+    if (typeof window === 'undefined') return;
     try {
       window.localStorage.setItem('briefready_theme', theme);
     } catch {
@@ -325,9 +331,9 @@ export default function App() {
       );
       return;
     }
-    if (trimmed.length > 8000) {
+    if (trimmed.length > MAX_INPUT_CHARS) {
       setInputError(
-        'Request exceeds 8,000 characters. Please paste the core request summary.'
+        `Request exceeds ${MAX_INPUT_CHARS.toLocaleString()} characters. Please paste the core request summary.`
       );
       return;
     }
@@ -349,7 +355,7 @@ export default function App() {
       const res = await fetch('/api/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rawText: trimmed }),
+        body: JSON.stringify({ mode: 'analyze', rawText: trimmed }),
       });
 
       let json: {
@@ -467,6 +473,7 @@ export default function App() {
             value,
             isResolved,
             provenance: isResolved ? 'user_provided' : 'source',
+            scopeNote: isResolved ? f.scopeNote : null,
           };
         }),
       };
@@ -508,26 +515,80 @@ export default function App() {
     );
   };
 
-  const handleAddChecklistItem = (text: string) => {
-    setDoc((prev) =>
-      prev
-        ? {
-            ...prev,
-            checklist: [
-              ...prev.checklist,
-              {
-                id: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                text,
-                completed: false,
-                isResolved: true,
-                provenance: 'scope_change',
-                linkedItemId: null,
-                scopeNote: 'Added manually — not in original request',
-              },
-            ],
-          }
-        : prev
-    );
+  const handleAddChecklistItem = (text: string, scopeNote?: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const customNote = scopeNote?.trim() || null;
+    const fromScopeDiff = Boolean(customNote);
+
+    setDoc((prev) => {
+      if (!prev) return prev;
+
+      const normalizedItem = trimmed.toLowerCase();
+      const duplicateInChecklist =
+        fromScopeDiff &&
+        prev.checklist.some(
+          (c) =>
+            c.provenance === 'scope_change' &&
+            c.text.trim().toLowerCase() === normalizedItem
+        );
+
+      const nextChecklist: ChecklistItem[] = duplicateInChecklist
+        ? prev.checklist
+        : [
+            ...prev.checklist,
+            {
+              id: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              text: trimmed,
+              completed: false,
+              isResolved: true,
+              provenance: 'scope_change',
+              linkedItemId: null,
+              scopeNote:
+                customNote ?? 'Added manually — not in original request',
+            },
+          ];
+
+      if (!fromScopeDiff) {
+        return { ...prev, checklist: nextChecklist };
+      }
+
+      // Sync scope-diff additions into BriefTab ("Features & Scope") with scope_change provenance.
+      const nextBriefFields: EditableBriefField[] = prev.briefFields.map(
+        (f) => {
+          if (f.id !== 'field-features') return f;
+          const current = f.value.trim();
+          const isPlaceholder =
+            !current || current.toLowerCase() === 'to be confirmed';
+          const alreadyPresent = current.toLowerCase().includes(normalizedItem);
+          const nextValue = isPlaceholder
+            ? trimmed
+            : alreadyPresent
+              ? current
+              : `${current}, ${trimmed}`;
+          const existingNote = f.scopeNote?.trim();
+          const nextScopeNote = existingNote
+            ? existingNote.includes(customNote!)
+              ? existingNote
+              : `${existingNote} • ${customNote}`
+            : customNote;
+
+          return {
+            ...f,
+            value: nextValue,
+            isResolved: true,
+            provenance: 'scope_change',
+            scopeNote: nextScopeNote,
+          };
+        }
+      );
+
+      return {
+        ...prev,
+        checklist: nextChecklist,
+        briefFields: nextBriefFields,
+      };
+    });
   };
 
   const handleDeleteChecklistItem = (id: string) => {

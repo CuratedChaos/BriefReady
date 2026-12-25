@@ -16,7 +16,7 @@ export type ProvenanceType =
 
 export type AnalysisMode = 'ai_semantic' | 'local_fallback';
 export type QuestionPriority = 'Conflict' | 'Blocker' | 'Clarifier';
-export type ActiveTab = 'audit' | 'brief' | 'questions';
+export type ActiveTab = 'audit' | 'brief' | 'questions' | 'diff';
 
 export interface BriefMeta {
   readonly sourceText: string;
